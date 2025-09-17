@@ -1,0 +1,16 @@
+services:
+  test_service: # 내가 원하는 서비스 이름
+    image: trip_a2a
+    container_name: trip_a2a
+    runtime: nvidia
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["0"]
+              capabilities: [gpu]
+    environment:
+      - LD_LIBRARY_PATH=/usr/local/lib/python3.11/dist-packages/nvidia/cudnn/lib
+    command: ["bash"]
+    tty: true
