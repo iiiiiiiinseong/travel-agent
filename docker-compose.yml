@@ -1,12 +1,23 @@
 services:
-  test_service: # 내가 원하는 서비스 이름
-    image: trip_a2a
-    container_name: trip_a2a
+  airbnb-agent:
+    image: airbnb-agent
+    container_name: airbnb-agent
     volumes:
-      - ./ai_travel_planner_mcp_agent_team:/app  # 볼륨 추가 예시
+      - ./airbnb-agent:/app
     ports:
-      - "8501:8501"
-    environment:
-      - LD_LIBRARY_PATH=/usr/local/lib/python3.11/dist-packages/nvidia/cudnn/lib
-    command: ["bash"]
+      - "6000:6000"
+    # environment:
+    #   - LD_LIBRARY_PATH=/usr/local/lib/python3.11/dist-packages/nvidia/cudnn/lib
+    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6000", "--reload"]
     tty: true
+
+  master-agent:
+    image: master-agent
+    container_name: master-agent
+    volumes:
+      - ./master-agent:/app
+    ports:
+      - "6001:6001"
+    # environment:
+    #   - LD_LIBRARY_PATH=/usr/local/lib/python3.11/dist-packages/nvidia/cudnn/lib
+    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6001", "--reload"]

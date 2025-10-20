@@ -2,3 +2,5 @@ ai_travel_planner_mcp_agent_team
 awesome-llm-apps
 docker-compose_gpu.yml
 dockerfile_gpu
+.env
+config.py
