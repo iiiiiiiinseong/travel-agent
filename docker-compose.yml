@@ -1,7 +1,7 @@
 services:
-  airbnb-agent:
+  airbnb-agent-is:
     image: airbnb-agent
-    container_name: airbnb-agent
+    container_name: airbnb-agent_is
     volumes:
       - ./airbnb-agent:/app
     ports:
@@ -11,9 +11,9 @@ services:
     command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6000", "--reload"]
     tty: true
 
-  master-agent:
+  master-agent-is:
     image: master-agent
-    container_name: master-agent
+    container_name: master-agent_is
     volumes:
       - ./master-agent:/app
     ports:
