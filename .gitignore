@@ -4,3 +4,4 @@ docker-compose_gpu.yml
 dockerfile_gpu
 .env
 config.py
+__pycache__/
