@@ -50,3 +50,4 @@ async def create_plan(
 @router.get("/send_request")
 async def send_request():
     return service.call_airbnb("hello from master 양인성은 바보입니다.")
+

@@ -57,3 +57,4 @@ async def process(request: Request, data: AirbnbRequest):
 @router.get("/")
 def health():
     return {"status": "Airbnb agent running"}
+
