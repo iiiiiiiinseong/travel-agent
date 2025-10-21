@@ -51,10 +51,9 @@ class AirbnbRequest(BaseModel):
 @router.post("/process")
 async def process(request: Request, data: AirbnbRequest):
     correlation_id = request.headers.get("X-Request-ID")
-    return service.process_trip_payload(data.to_payload(), correlation_id)
+    return await service.process_trip_payload(data.to_payload(), correlation_id)
 
 
 @router.get("/")
 def health():
     return {"status": "Airbnb agent running"}
-
