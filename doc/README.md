@@ -49,3 +49,5 @@ response = requests.post(
 추가 권장 사항:
 - vFastAPI 라우터에서 X-Request-ID를 추출/생성해 서비스 함수에 인자로 넘긴다.
 - 공동 위키나 레포 README에 이 문서를 보관해 신규 팀원이 즉시 참고할 수 있게 한다.
+- master-agent /plan 라우터에서 Header로 받은 값을 call_airbnb에 넘기고 있으니, 다른 경로에서도 동일하게 적용. 
+- 에이전트에서 새 ID를 만들지 않도록 process_trip_payload 안의 correlation_id = correlation_id or uuid 라인을 제거하거나, 로깅용 보조 ID로 구분해야 혼동이 없음.
