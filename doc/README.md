@@ -23,7 +23,7 @@
     "notes": "숙소 검색 시 참고할 요약"
   }
   ```
-- Airbnb → Master 응답 (목업 기준):
+- Airbnb → Master 응답 (현재는 목업 데이터):
   ```json
   {
     "status": "success",
@@ -53,9 +53,44 @@
   5. `/plan`에서 JSON 응답으로 패키징
 - 눈여겨볼 함수들: `generate_action_plan`, `call_airbnb`, `orchestrate_plan`
 
+### 1-1) 시퀀스 다이어그램 (정상/실패 플로우)
+```mermaid
+%%{init: {'theme': 'dark'}}%%
+sequenceDiagram
+    participant User as 사용자
+    participant Master as Master Agent (FastAPI)
+    participant Airbnb as Airbnb Agent (FastAPI)
+    participant MCP as Airbnb MCP (향후)
+
+    User->>Master: POST /plan (여행 요청)
+    Master->>Master: generate_action_plan (LLM)
+    alt 액션 플랜 LLM 실패
+        Master-->>User: {status:"error", warnings:["LLM 액션 플랜 생성 실패"]}
+    else 액션 플랜 성공
+        Master->>Airbnb: POST /process (inputs + X-Request-ID)
+        alt Airbnb 응답 성공
+            Airbnb-->>Master: listings + note + correlation_id
+            Master->>Master: generate_travel_itinerary (LLM)
+            alt 일정 패키징 LLM 실패
+                Master-->>User: {status:"error", warnings:["여행 일정 작성 오류"]}
+            else 일정 패키징 성공
+                Master->>Master: review_plan (LLM)
+                alt 리뷰 LLM 성공
+                    Master-->>User: {status:"success", plan, review}
+                else 리뷰 LLM 실패
+                    Master-->>User: {status:"needs_revision", plan, warnings}
+                end
+            end
+        else Airbnb 응답 실패/파싱 오류
+            Master-->>User: {status:"error", warnings:["숙소 검색 실패"]}
+        end
+    end
+
+    note over Master,MCP: 향후 Maps/Flights 등 MCP 호출은 Airbnb 단계와 병렬 확장 예정
+```
+
 ### 2) LLM 설정
-- 기본값은 `LLM_MOCK_MODE=true`라 agno 호출은 건너뛰고 목업 JSON을 사용합니다.  
-- 실 테스트 시 `.env`에 `OPENAI_API_KEY`를 넣고 `LLM_MOCK_MODE=false`로 전환하면 agno Agent가 실제 프롬프트를 사용합니다.
+- Master는 항상 실제 LLM(OpenAI) 호출을 사용합니다. `.env` 파일에 `OPENAI_API_KEY`가 필수이며 누락 시 애플리케이션이 시작되지 않습니다.
 
 ### 3) `/plan` 응답 스키마
 ```json
@@ -63,6 +98,7 @@
   "status": "success",
   "message": "서울, 대한민국 숙소 추천 결과입니다.",
   "correlation_id": "...",
+  "plan_id": "...",
   "plan": {
     "summary": "서울, 대한민국 숙소 추천 결과입니다.",
     "lodging": {
@@ -82,7 +118,27 @@
   },
   "metadata": {
     "generated_at": "...",
-    "duration_ms": 123
+    "duration_ms": 123,
+    "stage_metrics": [
+      {"stage": "action_plan", "label": "여행 플랜 설계", "status": "success", "duration_ms": 4200},
+      {"stage": "lodging", "label": "숙소 정보 수집", "status": "success", "duration_ms": 1800},
+      {"stage": "itinerary", "label": "맞춤 일정 생성", "status": "success", "duration_ms": 8100},
+      {"stage": "review", "label": "플랜 품질 검토", "status": "needs_revision", "duration_ms": 5200,
+       "message": "어린이를 위한 활동이 부족합니다."},
+      {"stage": "finalize", "label": "최종 패키징", "status": "success", "duration_ms": 600}
+    ],
+    "available_actions": {
+      "regenerate_all": {
+        "stage": "full",
+        "label": "전체 일정 다시 만들기",
+        "description": "입력 내용을 기준으로 전체 프로세스를 처음부터 다시 실행합니다."
+      },
+      "refresh_lodging": {
+        "stage": "lodging",
+        "label": "숙소 추천만 새로 받기",
+        "description": "기존 플랜을 유지하고 숙소 추천 단계만 다시 실행합니다."
+      }
+    }
   },
   "action_plan_raw": {
     "inputs": { ... },
@@ -92,10 +148,20 @@
 }
 ```
 
+### 4) 피드백 & 재실행 API
+- `POST /feedback`
+  - 입력: `plan_id`, `rating(선택)`, `comment(선택)`, `target_stage`, `user_action` 또는 `retrigger_stage`
+  - `user_action`은 `regenerate_all`, `refresh_lodging`, `refresh_itinerary`, `refresh_review` 등 사용자 친화 키를 사용하며, 서버가 내부 단계로 매핑한다.
+  - 동작: 피드백을 플랜 히스토리에 기록하고, 액션이 지정되면 해당 단계부터 즉시 재실행하여 갱신된 결과와 새 스테이지 타임라인을 반환
+- `POST /plan/{plan_id}/retry`
+  - 입력: `stage` (기본값 `full`)
+  - 동작: 저장된 요청/액션 플랜/숙소 결과를 활용하여 지정된 단계부터 재실행. 결과는 기존 `plan_id`에 히스토리로 누적됨
+- `/plan` 응답에는 항상 `plan_id`가 포함되며, 이를 기반으로 피드백과 재실행을 요청할 수 있음
+
 ### 5) 개발/테스트 체크리스트
 1. `/plan` 호출 전 `docker-compose up --build` 로 master · airbnb 컨테이너 실행.
-2. `.env`에 필요한 환경변수(LLM 키, MCP 설정 등)를 채운 뒤 `docker-compose up --build` 실행하면 두 컨테이너가 자동으로 해당 변수들을 로드한다.
-3. 호스트 → `http://localhost:6001/plan`, 컨테이너 내부 → `http://localhost:6001/plan`.
+2. `.env`에 필요한 환경변수(LLM 키, MCP 설정 등)를 채운 뒤 `docker-compose up --build` 실행하면 세 컨테이너(master/airbnb/streamlit-ui)가 자동으로 해당 변수들을 로드한다.
+3. 호스트 → `http://localhost:6001/plan`, 컨테이너 내부 → `http://localhost:6001/plan`. Streamlit UI는 `http://localhost:6002`에서 접근 가능.
 4. 실패 응답(`network_error`, `invalid_json`, `agent_not_implemented`) 시 로그의 `correlation_id`를 이용해 master/agent 로그를 동시에 추적.
 5. 신규 에이전트 추가 시:
    - 에이전트 컨테이너에서 JSON 스키마 준수
@@ -109,13 +175,12 @@ LLM_PROVIDER=openai
 LLM_MODEL=gpt-4o-mini
 LLM_TEMPERATURE=0.2
 OPENAI_API_KEY=                     
-LLM_MOCK_MODE=true                  # 실 서비스시 false
 
 # TASK / ORCHESTRATION
 TASK_MAX_ATTEMPTS=2
 
 # 에이전트 엔드포인트
-AIRBNB_AGENT_URL=http://airbnb-agent:6000/process
+AIRBNB_AGENT_URL=http://airbnb-agent-is:6000/process
 AIRBNB_AGENT_TIMEOUT=30
 MAPS_AGENT_URL=http://maps-agent:6002/process      # 미구현
 FLIGHTS_AGENT_URL=http://flights-agent:6003/process # 미구현

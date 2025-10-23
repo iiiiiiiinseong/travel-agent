@@ -20,6 +20,8 @@ Master Agent가 요구사항을 분석하고, 분야별 에이전트(Airbnb, Map
 
 ## 아키텍처
 
+> ⚠️ 현재 Master Agent는 모든 단계에서 실제 LLM(OpenAI Chat Completions)을 호출합니다. `.env`에 `OPENAI_API_KEY`가 없으면 서비스가 시작되지 않습니다.
+
 ```
 User ⇄ (FastAPI) master-agent
 ├─ Plans: 요구 분석, 작업 분해, 품질 검증/재조정 (최대 2회)
@@ -57,3 +59,13 @@ trip-a2a-project/
 │
 └── docker-compose.yml
 ```
+
+---
+
+## 운영 UI & 피드백 루프
+
+- **Streamlit UI**: `streamlit run streamlit_app.py` (기본 API 주소 `http://localhost:6001`)로 실행하면 비개발자도 여행 요청 입력 → 결과 확인 → 피드백/재실행까지 한 화면에서 테스트 가능
+- **피드백 수집**: `POST /feedback` 엔드포인트에 `plan_id`, 평점/코멘트를 전달하면 플랜 히스토리에 기록되고, `retrigger_stage`를 지정하면 해당 단계부터 즉시 재실행됨
+- **부분 재실행**: `POST /plan/{plan_id}/retry` 로 `stage`(full/action_plan/lodging/itinerary/review)를 지정하여 특정 단계만 재실행해 결과를 업데이트
+- Streamlit UI는 단계별 진행 타임라인과 실측 소요 시간을 시각화하며, "숙소만 다시 추천" 같은 사용자 친화 액션으로 즉시 재실행할 수 있습니다.
+- 모든 `/plan` 응답에는 `plan_id`와 `metadata.available_actions`가 포함되며, Streamlit UI와 위 API들이 이를 활용해 히스토리를 추적합니다.

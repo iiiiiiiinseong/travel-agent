@@ -28,3 +28,19 @@ services:
       - "6001:6001"
     command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6001", "--reload"]
     tty: true
+
+  streamlit-ui:
+    build:
+      context: .
+      dockerfile: streamlit-ui/Dockerfile
+    image: streamlit-ui
+    container_name: streamlit-ui
+    environment:
+      - MASTER_API_URL=http://master-agent-is:6001
+    ports:
+      - "6002:6002"
+    volumes:
+      - ./streamlit_app.py:/app/streamlit_app.py:ro
+    depends_on:
+      - master-agent-is
+    tty: true
