@@ -168,6 +168,8 @@ def _create_plan_record(
         "feedback": [],
         "created_at": _current_timestamp(),
         "updated_at": _current_timestamp(),
+        "stage_metrics": [],
+        "current_stage": None,
     }
     _PLAN_STORE[plan_id] = record
     return record
@@ -240,6 +242,25 @@ def _attach_available_actions(payload: Dict[str, Any]) -> Dict[str, Any]:
     metadata = payload.setdefault("metadata", {})
     metadata["available_actions"] = USER_ACTION_OPTIONS
     return payload
+
+
+def _attach_user_note(payload: Dict[str, Any], note_text: Optional[str]) -> Dict[str, Any]:
+    if note_text:
+        metadata = payload.setdefault("metadata", {})
+        metadata["user_note"] = note_text
+    return payload
+
+
+def _set_current_stage(record: Dict[str, Any], stage: Optional[str]) -> None:
+    record["current_stage"] = stage
+    record["updated_at"] = _current_timestamp()
+    _PLAN_STORE[record["plan_id"]] = record
+
+
+def _update_stage_metrics(record: Dict[str, Any], timeline: StageTimeline) -> None:
+    record["stage_metrics"] = timeline.to_response()
+    record["updated_at"] = _current_timestamp()
+    _PLAN_STORE[record["plan_id"]] = record
 
 
 # ---------------------------------------------------------------------------
@@ -499,6 +520,7 @@ async def _assemble_final_plan(
     )
 
     timeline.start("itinerary")
+    _set_current_stage(record, "itinerary")
     try:
         itinerary_markdown = await generate_travel_itinerary(
             trip_request, airbnb_result, action_plan, correlation_id
@@ -511,6 +533,7 @@ async def _assemble_final_plan(
         )
         duration_ms = int((time.time() - started_at) * 1000)
         timeline.end("itinerary", "error", str(exc))
+        _update_stage_metrics(record, timeline)
         response = {
             "status": "error",
             "message": "여행 일정 패키징에 실패했습니다.",
@@ -535,6 +558,7 @@ async def _assemble_final_plan(
         return response
 
     timeline.end("itinerary", "success")
+    _update_stage_metrics(record, timeline)
 
     report = TravelReport(
         summary=summary,
@@ -543,6 +567,7 @@ async def _assemble_final_plan(
     )
 
     timeline.start("review")
+    _set_current_stage(record, "review")
     try:
         review = await review_plan(report, correlation_id)
     except LLMInvocationError as exc:
@@ -558,11 +583,14 @@ async def _assemble_final_plan(
             "next_actions": ["LLM 리뷰 프롬프트를 점검하고 재실행하십시오."],
         }
         timeline.end("review", "error", str(exc))
+        _update_stage_metrics(record, timeline)
     else:
         timeline.end("review", "success")
+        _update_stage_metrics(record, timeline)
 
     duration_ms = int((time.time() - started_at) * 1000)
     timeline.start("finalize")
+    _set_current_stage(record, "finalize")
     overall_status = "success" if review.get("status") == "approved" else "needs_revision"
     response = {
         "status": overall_status,
@@ -589,6 +617,8 @@ async def _assemble_final_plan(
     }
 
     timeline.end("finalize", "success")
+    _update_stage_metrics(record, timeline)
+    _set_current_stage(record, "complete")
     response["metadata"]["stage_metrics"] = timeline.to_response()
     response = _attach_available_actions(response)
     _record_plan_history(record, response)
@@ -690,6 +720,7 @@ async def orchestrate_plan(
         _PLAN_STORE[plan_id] = record
 
     timeline.start("action_plan")
+    _set_current_stage(record, "action_plan")
     try:
         action_plan = await generate_action_plan(trip_request, correlation_id)
     except LLMInvocationError as exc:
@@ -701,6 +732,7 @@ async def orchestrate_plan(
         )
         duration_ms = int((time.time() - started_at) * 1000)
         timeline.end("action_plan", "error", str(exc))
+        _update_stage_metrics(record, timeline)
         response = {
             "status": "error",
             "message": "LLM 액션 플랜 생성에 실패했습니다.",
@@ -724,10 +756,12 @@ async def orchestrate_plan(
         return response
 
     timeline.end("action_plan", "success")
+    _update_stage_metrics(record, timeline)
     record["action_plan"] = copy.deepcopy(action_plan)
     _PLAN_STORE[plan_id] = record
 
     timeline.start("lodging")
+    _set_current_stage(record, "lodging")
     airbnb_inputs = action_plan.get("inputs", {})
     airbnb_result = call_airbnb(airbnb_inputs, correlation_id)
 
@@ -739,6 +773,7 @@ async def orchestrate_plan(
         )
         duration_ms = int((time.time() - started_at) * 1000)
         timeline.end("lodging", "error", "숙소 정보를 불러오지 못했습니다.")
+        _update_stage_metrics(record, timeline)
         response = {
             "status": "error",
             "message": "숙소 정보를 불러오지 못했습니다.",
@@ -763,6 +798,7 @@ async def orchestrate_plan(
         return response
 
     timeline.end("lodging", "success")
+    _update_stage_metrics(record, timeline)
     record["airbnb_result"] = airbnb_result.dict()
     _PLAN_STORE[plan_id] = record
 
@@ -783,6 +819,7 @@ async def rerun_plan(
     stage: PlanRetryStage = "full",
     correlation_id: Optional[str] = None,
     user_action: Optional[str] = None,
+    user_note: Optional[str] = None,
 ) -> Dict[str, Any]:
     stage_value = _normalize_stage(stage)
 
@@ -796,30 +833,43 @@ async def rerun_plan(
     if not trip_request:
         raise ValueError(f"plan_id={plan_id} 에 저장된 원본 요청이 없습니다.")
 
+    note_text = (user_note or "").strip()
+    if note_text:
+        existing_note = trip_request.get("notes") or ""
+        separator = "\n\n" if existing_note else ""
+        trip_request["notes"] = f"{existing_note}{separator}사용자 재요청: {note_text}"
+        record["request"] = copy.deepcopy(trip_request)
+        _PLAN_STORE[plan_id] = record
+
     resolved_from_action = _resolve_user_action(user_action)
     if resolved_from_action is not None:
         stage_value = _normalize_stage(resolved_from_action)
 
     if stage_value in {"full", "action_plan"}:
-        return await orchestrate_plan(
+        response = await orchestrate_plan(
             trip_request,
             correlation_id=correlation_id,
             plan_id=plan_id,
         )
+        return _attach_user_note(response, note_text)
 
     started_at = time.time()
     timeline = StageTimeline()
 
     if stage_value == "lodging":
         action_plan = record.get("action_plan")
-        if action_plan is None:
+        regenerate_plan = action_plan is None or bool(note_text)
+        if regenerate_plan:
             timeline.start("action_plan")
+            _set_current_stage(record, "action_plan")
             action_plan = await generate_action_plan(trip_request, correlation_id)
             timeline.end("action_plan", "success")
+            _update_stage_metrics(record, timeline)
             record["action_plan"] = copy.deepcopy(action_plan)
             _PLAN_STORE[plan_id] = record
 
         timeline.start("lodging")
+        _set_current_stage(record, "lodging")
         airbnb_result = call_airbnb(action_plan.get("inputs", {}), correlation_id)
         if airbnb_result is None:
             logger.error(
@@ -827,6 +877,7 @@ async def rerun_plan(
             )
             duration_ms = int((time.time() - started_at) * 1000)
             timeline.end("lodging", "error", "숙소 정보를 불러오지 못했습니다.")
+            _update_stage_metrics(record, timeline)
             response = {
                 "status": "error",
                 "message": "숙소 정보를 불러오지 못했습니다.",
@@ -847,14 +898,16 @@ async def rerun_plan(
                 "original_request": copy.deepcopy(trip_request),
             }
             response = _attach_available_actions(response)
+            response = _attach_user_note(response, note_text)
             _record_plan_history(record, response)
             return response
 
         timeline.end("lodging", "success")
+        _update_stage_metrics(record, timeline)
         record["airbnb_result"] = airbnb_result.dict()
         _PLAN_STORE[plan_id] = record
 
-        return await _assemble_final_plan(
+        response = await _assemble_final_plan(
             trip_request,
             action_plan,
             airbnb_result,
@@ -864,6 +917,8 @@ async def rerun_plan(
             started_at,
             timeline,
         )
+        response = _attach_user_note(response, note_text)
+        return response
 
     if stage_value == "itinerary":
         action_plan = record.get("action_plan")
@@ -872,7 +927,7 @@ async def rerun_plan(
             return await rerun_plan(plan_id, "lodging", correlation_id)
 
         airbnb_result = AirbnbResult(**airbnb_snapshot)
-        return await _assemble_final_plan(
+        response = await _assemble_final_plan(
             trip_request,
             action_plan,
             airbnb_result,
@@ -882,6 +937,8 @@ async def rerun_plan(
             started_at,
             timeline,
         )
+        response = _attach_user_note(response, note_text)
+        return response
 
     # stage_value == "review"
     last_response = record.get("last_response")
@@ -889,6 +946,7 @@ async def rerun_plan(
         return await rerun_plan(plan_id, "itinerary", correlation_id)
 
     timeline.start("review")
+    _set_current_stage(record, "review")
     plan_section = last_response.get("plan", {})
     lodging_data = plan_section.get("lodging", {})
     listings = [AirbnbListing(**item) for item in lodging_data.get("listings", [])]
@@ -915,6 +973,7 @@ async def rerun_plan(
         )
         duration_ms = int((time.time() - started_at) * 1000)
         timeline.end("review", "error", str(exc))
+        _update_stage_metrics(record, timeline)
         response = {
             "status": "error",
             "message": "여행 리뷰 재실행에 실패했습니다.",
@@ -936,12 +995,15 @@ async def rerun_plan(
             "original_request": copy.deepcopy(trip_request),
         }
         response = _attach_available_actions(response)
+        response = _attach_user_note(response, note_text)
         _record_plan_history(record, response)
         return response
 
     duration_ms = int((time.time() - started_at) * 1000)
     timeline.end("review", "success")
+    _update_stage_metrics(record, timeline)
     timeline.start("finalize")
+    _set_current_stage(record, "finalize")
     refreshed = _snapshot_response(last_response)
     refreshed.update(
         {
@@ -962,7 +1024,10 @@ async def rerun_plan(
     )
     timeline.end("finalize", "success")
     metadata["stage_metrics"] = timeline.to_response()
+    _update_stage_metrics(record, timeline)
+    _set_current_stage(record, "complete")
     refreshed = _attach_available_actions(refreshed)
+    refreshed = _attach_user_note(refreshed, note_text)
     _record_plan_history(record, refreshed)
     return refreshed
 
@@ -991,6 +1056,7 @@ async def submit_feedback(
         "comment": feedback.get("comment"),
         "target_stage": feedback.get("target_stage"),
         "source": feedback.get("source", "user"),
+        "notes": feedback.get("notes"),
     }
 
     if user_action_key:
@@ -1027,12 +1093,28 @@ async def submit_feedback(
                 }
             )
         response["retrigger"] = action_payload
+        user_note_text = feedback.get("notes") or feedback.get("comment")
         rerun_result = await rerun_plan(
             plan_id,
             stage=stage_to_run,
             correlation_id=correlation_id,
             user_action=user_action_key,
+            user_note=user_note_text,
         )
         response["plan"] = rerun_result
 
     return response
+
+
+def get_plan_status(plan_id: str) -> Dict[str, Any]:
+    record = _PLAN_STORE.get(plan_id)
+    if record is None:
+        raise KeyError(f"plan_id={plan_id} 를 찾을 수 없습니다.")
+    return {
+        "plan_id": plan_id,
+        "stage_metrics": record.get("stage_metrics", []),
+        "current_stage": record.get("current_stage"),
+        "updated_at": record.get("updated_at"),
+        "original_request": record.get("request"),
+        "last_response": record.get("last_response"),
+    }

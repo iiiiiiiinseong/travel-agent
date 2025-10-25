@@ -87,16 +87,22 @@ class RetryRequest(BaseModel):
         default=None,
         description="사용자 친화 액션 키 (예: regenerate_all, refresh_itinerary)",
     )
+    notes: Optional[str] = Field(
+        default=None,
+        description="재실행 시 반영하고 싶은 수정 요청 메모",
+    )
 
 
 @router.post("/plan", summary="여행 액션 플랜 생성")
 async def create_plan(
     request: TravelPlanRequest,
     x_request_id: Optional[str] = Header(None, convert_underscores=False),
+    x_plan_id: Optional[str] = Header(None, convert_underscores=False),
 ):
     result = await service.orchestrate_plan(
         request.to_dict(),
         correlation_id=x_request_id,
+        plan_id=x_plan_id,
     )
     return result
 
@@ -120,6 +126,14 @@ async def submit_feedback(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.get("/plan/{plan_id}/status", summary="플랜 진행 상태 조회")
+async def plan_status(plan_id: str):
+    try:
+        return service.get_plan_status(plan_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.post("/plan/{plan_id}/retry", summary="저장된 플랜 재실행")
 async def retry_plan(
     plan_id: str,
@@ -132,6 +146,7 @@ async def retry_plan(
             stage=request.stage,
             correlation_id=x_request_id,
             user_action=request.user_action,
+            user_note=request.notes,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
