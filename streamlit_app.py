@@ -350,7 +350,7 @@ def main() -> None:
 
     st.markdown("## 여행 요청 입력")
     with st.form("plan_form"):
-        location = st.text_input("여행지", value="서울, 대한민국")
+        destination = st.text_input("여행지", value="서울, 대한민국")
         place_id = st.text_input("Place ID", value="")
         col1, col2 = st.columns(2)
         with col1:
@@ -380,7 +380,7 @@ def main() -> None:
     if submitted:
         plan_id = str(uuid.uuid4())
         payload = {
-            "location": location,
+            "destination": destination,
             "place_id": place_id or None,
             "checkin": checkin.isoformat() if checkin else None,
             "checkout": checkout.isoformat() if checkout else None,

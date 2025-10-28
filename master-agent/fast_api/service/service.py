@@ -28,7 +28,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("master_agent.service")
 
 AIRBNB_AGENT_URL = os.getenv(
-    "AIRBNB_AGENT_URL", "http://airbnb-agent-is:6000/process"
+    "AIRBNB_AGENT_URL", "http://airbnb-agent-is:6000/airbnb_search"
 )
 AIRBNB_AGENT_TIMEOUT = float(os.getenv("AIRBNB_AGENT_TIMEOUT", "30.0"))
 
@@ -276,7 +276,7 @@ ACTION_PLAN_SYSTEM_PROMPT = """
 1. 반드시 JSON만 출력하십시오.
 2. 구조는 {"inputs": {...}, "notes": "..."} 입니다.
 3. inputs에는 다음 키를 포함하십시오:
-   - location (필수)
+   - destination (필수)
    - placeId (선택, 없으면 null)
    - checkin, checkout (선택, YYYY-MM-DD)
    - adults, children, infants, pets
@@ -287,24 +287,24 @@ ACTION_PLAN_SYSTEM_PROMPT = """
 
 def _build_action_plan_prompt(trip_request: Dict[str, Any]) -> str:
     notes = trip_request.get("notes") or "특이사항 없음"
-    location = trip_request.get("location", "미정")
+    destination = trip_request.get("destination", "미정")
     place_id = trip_request.get("place_id")
 
     prompt = {
         "user_profile": {
-            "location": location,
-            "place_id": place_id,
-            "checkin": trip_request.get("checkin"),
-            "checkout": trip_request.get("checkout"),
-            "adults": trip_request.get("adults", 1),
-            "children": trip_request.get("children", 0),
-            "infants": trip_request.get("infants", 0),
-            "pets": trip_request.get("pets", 0),
-            "price_range": {
-                "min": trip_request.get("min_price"),
-                "max": trip_request.get("max_price"),
-            },
-            "notes": notes,
+            "destination": destination
+            # "place_id": place_id,
+            # "checkin": trip_request.get("checkin"),
+            # "checkout": trip_request.get("checkout"),
+            # "adults": trip_request.get("adults", 1),
+            # "children": trip_request.get("children", 0),
+            # "infants": trip_request.get("infants", 0),
+            # "pets": trip_request.get("pets", 0),
+            # "price_range": {
+            #     "min": trip_request.get("min_price"),
+            #     "max": trip_request.get("max_price"),
+            # },
+            # "notes": notes,
         },
         "instructions": [
             "아래 사용자 정보를 바탕으로 숙박 추천 요청 JSON을 만들어 주세요.",
@@ -512,7 +512,7 @@ async def _assemble_final_plan(
     started_at: float,
     timeline: StageTimeline,
 ) -> Dict[str, Any]:
-    summary = f"{trip_request.get('location', '여행지')} 숙소 추천 결과입니다."
+    summary = f"{trip_request.get('destination', '여행지')} 숙소 추천 결과입니다."
     lodging_section = TravelPlanSection(
         summary=f"총 {len(airbnb_result.result)}건",
         listings=airbnb_result.result,
@@ -722,7 +722,7 @@ async def orchestrate_plan(
     timeline.start("action_plan")
     _set_current_stage(record, "action_plan")
     try:
-        action_plan = await generate_action_plan(trip_request, correlation_id)
+        generate_action_plan = await generate_action_plan(trip_request, correlation_id)
     except LLMInvocationError as exc:
         logger.error(
             "액션 플랜 생성 실패 (correlation_id=%s, plan_id=%s, error=%s)",
