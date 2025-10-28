@@ -9,9 +9,9 @@ router = APIRouter()
 
 
 class TravelPlanRequest(BaseModel):
-    location: str = Field(..., description="검색할 위치 (예: '서울, 대한민국')")
+    destination: str = Field(..., description="검색할 위치 (예: '서울, 대한민국')")
     place_id: Optional[str] = Field(
-        None, description="Google Maps Place ID (제공 시 location보다 우선)"
+        None, description="Google Maps Place ID (제공 시 destination보다 우선)"
     )
     checkin: Optional[str] = Field(
         None, description="체크인 날짜 (YYYY-MM-DD)"
@@ -38,7 +38,7 @@ class TravelPlanRequest(BaseModel):
 
     def to_dict(self) -> dict:
         return {
-            "location": self.location,
+            "destination": self.destination,
             "place_id": self.place_id,
             "checkin": self.checkin,
             "checkout": self.checkout,
@@ -93,11 +93,11 @@ class RetryRequest(BaseModel):
     )
 
 
-@router.post("/plan", summary="여행 액션 플랜 생성")
+@router.post("/airbnb_search", summary="여행 액션 플랜 생성")
 async def create_plan(
     request: TravelPlanRequest,
-    x_request_id: Optional[str] = Header(None, convert_underscores=False),
-    x_plan_id: Optional[str] = Header(None, convert_underscores=False),
+    x_request_id: Optional[str] = Header(None),
+    x_plan_id: Optional[str] = Header(None),
 ):
     result = await service.orchestrate_plan(
         request.to_dict(),
@@ -115,7 +115,7 @@ async def send_request():
 @router.post("/feedback", summary="사용자 피드백 수집")
 async def submit_feedback(
     request: FeedbackRequest,
-    x_request_id: Optional[str] = Header(None, convert_underscores=False),
+    x_request_id: Optional[str] = Header(None ),
 ):
     payload = request.dict(exclude_none=True)
     try:
@@ -138,7 +138,7 @@ async def plan_status(plan_id: str):
 async def retry_plan(
     plan_id: str,
     request: RetryRequest,
-    x_request_id: Optional[str] = Header(None, convert_underscores=False),
+    x_request_id: Optional[str] = Header(None ),
 ):
     try:
         return await service.rerun_plan(

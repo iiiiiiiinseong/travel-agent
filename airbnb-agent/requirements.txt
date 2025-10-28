@@ -2,6 +2,7 @@ agno[mcp]
 fastapi
 streamlit
 icalendar
+jsons
 
 openai
 googlesearch-python

@@ -394,8 +394,9 @@ def main() -> None:
         }
         headers = {"X-Plan-ID": plan_id}
         try:
+            st.write(payload)
             result = _call_with_stage_progress(
-                f"{api_base}/plan",
+                f"{api_base}/airbnb_search",
                 payload,
                 plan_id,
                 api_base,

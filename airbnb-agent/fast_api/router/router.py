@@ -1,27 +1,34 @@
-from fastapi import APIRouter, Query
+from typing import Optional
+
+from fastapi import APIRouter
+from pydantic import BaseModel, Field
+
 from fast_api.service import service
-import os
+
 
 router = APIRouter()
+
+
+class AirbnbSearchRequest(BaseModel):
+    destination: str = Field(..., description="Destination city or location for Airbnb search")
+    placeId: Optional[str] = Field(None, description="Google Maps place ID if available")
+    checkin: Optional[str] = Field(None, description="Check-in date (YYYY-MM-DD)")
+    checkout: Optional[str] = Field(None, description="Check-out date (YYYY-MM-DD)")
+    adults: int = Field(1, ge=1, description="Number of adult guests")
+    children: int = Field(0, ge=0, description="Number of children")
+    infants: int = Field(0, ge=0, description="Number of infants")
+    pets: int = Field(0, ge=0, description="Number of pets")
+    minPrice: Optional[int] = Field(None, ge=0, description="Minimum nightly price filter")
+    maxPrice: Optional[int] = Field(None, ge=0, description="Maximum nightly price filter")
+    cursor: Optional[str] = Field(None, description="Pagination cursor from previous response")
+
 
 @router.get("/")
 def health():
     return {"status": "Airbnb agent running"}
 
-@router.get("/airbnb_search")
-def airbnb_search(
-    destination: str = Query(..., description="Destination city or location for Airbnb search"),
-    placeId: None,
-    checkin: str = Query(..., description="checkin"),
-    checkout: str = Query(..., description="checkout"),
-    adults: str = Query(..., description="adults"),
-    children: str = Query(..., description="children"),
-    infants: str = Query(..., description="infants"),
-    pets: str = Query(..., description="pets"),
-    minPrice: str = Query(..., description="minPrice"),
-    maxPrice: str = Query(..., description="maxPrice"),
-    cursor: str = Query(..., description="cursor"),
-):
-    # 라우터 테스트 curl -> curl -X GET "http://localhost:6005/airbnb_search?destination=Seoul"
-    result = service.run_airbnb(destination)
-    return {"result": result}
+
+@router.post("/airbnb_search")
+def airbnb_search(request: AirbnbSearchRequest):
+    restult = {"result": service.run_airbnb(request.destination)}
+    return restult

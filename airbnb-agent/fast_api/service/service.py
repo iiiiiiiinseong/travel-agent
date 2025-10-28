@@ -1,11 +1,13 @@
 import asyncio
-from agno.agent import Agent
-from agno.tools.mcp import MultiMCPTools
-from agno.models.openai import OpenAIChat
-from textwrap import dedent
-import jsons
-import os
+import json
 import logging
+import os
+from textwrap import dedent
+from typing import Dict, List
+
+from agno.agent import Agent
+from agno.models.openai import OpenAIChat
+from agno.tools.mcp import MultiMCPTools
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -23,25 +25,28 @@ class AirbnbEntity(BaseModel):
     location: str = Field(..., description="Description of the location, including nearby landmarks (e.g., 5-minute walk from Hongdae Station).")
     url: str = Field(..., description="Direct booking page URL of the Airbnb listing.")
 
-def flatten_airbnb_result(data):
-    data = json.loads(data)
+def flatten_airbnb_result(raw_payload: str):
+    data = json.loads(raw_payload)
     logging.info(data)
 
     flattened = []
 
-    for key, value in data.items():
+    for value in data.values():
         if isinstance(value, list):
             for item in value:
                 if isinstance(item, dict):
-                    flattened.append({
-                        "name": item.get("name", ""),
-                        "price": item.get("price", ""),
-                        "duration": item.get("duration", ""),
-                        "location": item.get("location", ""),
-                        "url": item.get("url", "")
-                    })
+                    flattened.append(
+                        {
+                            "name": item.get("name", ""),
+                            "price": item.get("price", ""),
+                            "duration": item.get("duration", ""),
+                            "location": item.get("location", ""),
+                            "url": item.get("url", ""),
+                        }
+                    )
 
     return flattened
+
 
 
 
@@ -107,7 +112,5 @@ Each listing must exactly match this schema:
 
 
 def run_airbnb(destination: str):
-    """
-    동기용 wrapper
-    """
+    """동기 실행용 래퍼."""
     return asyncio.run(run_airbnb_mcp(destination))

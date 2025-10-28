@@ -292,19 +292,19 @@ def _build_action_plan_prompt(trip_request: Dict[str, Any]) -> str:
 
     prompt = {
         "user_profile": {
-            "destination": destination
-            # "place_id": place_id,
-            # "checkin": trip_request.get("checkin"),
-            # "checkout": trip_request.get("checkout"),
-            # "adults": trip_request.get("adults", 1),
-            # "children": trip_request.get("children", 0),
-            # "infants": trip_request.get("infants", 0),
-            # "pets": trip_request.get("pets", 0),
-            # "price_range": {
-            #     "min": trip_request.get("min_price"),
-            #     "max": trip_request.get("max_price"),
-            # },
-            # "notes": notes,
+            "destination": destination,
+            "place_id": place_id,
+            "checkin": trip_request.get("checkin"),
+            "checkout": trip_request.get("checkout"),
+            "adults": trip_request.get("adults", 1),
+            "children": trip_request.get("children", 0),
+            "infants": trip_request.get("infants", 0),
+            "pets": trip_request.get("pets", 0),
+            "price_range": {
+                "min": trip_request.get("min_price"),
+                "max": trip_request.get("max_price"),
+            },
+            "notes": notes,
         },
         "instructions": [
             "아래 사용자 정보를 바탕으로 숙박 추천 요청 JSON을 만들어 주세요.",
@@ -668,9 +668,12 @@ def call_airbnb(
         payload,
     )
 
-    try:
+    try:   
+        logging.info('1')
         response = _perform_airbnb_request(payload, correlation_id)
+        logging.info('2')
         response.raise_for_status()
+        logging.info('3')
     except requests.exceptions.RequestException as exc:
         logger.error("에어비앤비 에이전트 네트워크 오류 (cid=%s): %s", correlation_id, exc)
         return None
@@ -722,7 +725,8 @@ async def orchestrate_plan(
     timeline.start("action_plan")
     _set_current_stage(record, "action_plan")
     try:
-        generate_action_plan = await generate_action_plan(trip_request, correlation_id)
+        action_plan = await generate_action_plan(trip_request, correlation_id)
+
     except LLMInvocationError as exc:
         logger.error(
             "액션 플랜 생성 실패 (correlation_id=%s, plan_id=%s, error=%s)",
@@ -844,6 +848,7 @@ async def rerun_plan(
     resolved_from_action = _resolve_user_action(user_action)
     if resolved_from_action is not None:
         stage_value = _normalize_stage(resolved_from_action)
+
 
     if stage_value in {"full", "action_plan"}:
         response = await orchestrate_plan(
