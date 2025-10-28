@@ -1,4 +1,3 @@
-# airbnb-agent/app/router/airbnb.py
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
 from fast_api.service import service
@@ -9,26 +8,14 @@ router = APIRouter()
 class RequestData(BaseModel):
     text: str
 
-@router.post("/process")
-async def process(data: RequestData):
-    return {"received": service.process_text(data.text)}
-
 @router.get("/")
 def health():
     return {"status": "Airbnb agent running"}
 
-
-# 여기서부터 test
-
-@router.get("/test_airbnb")
-def test_airbnb(
+@router.get("/airbnb_search")
+def airbnb_search(
     destination: str = Query(..., description="Destination city or location for Airbnb search")
 ):
-    """
-    Airbnb MCP 테스트 엔드포인트
-    GET /airbnb/test_airbnb?destination=Seoul
-    """
-
-    # Airbnb MCP 실행
+    # 라우터 테스트 curl -> curl -X GET "http://localhost:6005/airbnb_search?destination=Seoul"
     result = service.run_airbnb(destination)
-    return {"destination": destination, "result": result}
+    return {"result": result}

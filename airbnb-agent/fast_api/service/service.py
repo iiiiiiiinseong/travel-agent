@@ -1,36 +1,56 @@
-# airbnb-agent/app/service/airbnb_service.py
-
-def process_text(text: str) -> str:
-    """
-    전달받은 텍스트를 처리하는 간단한 서비스 함수
-    현재는 단순히 대문자로 변환
-    """
-    return text.upper()
-
-# airbnb-agent/app/service/airbnb_service.py
-
 import asyncio
 from agno.agent import Agent
 from agno.tools.mcp import MultiMCPTools
-from agno.models.google import Gemini
+from agno.models.openai import OpenAIChat
 from textwrap import dedent
+import json
 import os
 import logging
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+LLM_MODEL = os.getenv("LLM_MODEL", "gpt-4o-mini")
+LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.2"))
+LLM_API_KEY = os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY")
+
+from pydantic import BaseModel, Field
+
+class AirbnbEntity(BaseModel):
+    name: str = Field(..., description="Name of the accommodation or listing.")
+    price: str = Field(..., description="Total price of the stay (e.g., ₩189,000).")
+    duration: str = Field(..., description="Length of stay, typically in nights (e.g., 3 nights, 4 days).")
+    location: str = Field(..., description="Description of the location, including nearby landmarks (e.g., 5-minute walk from Hongdae Station).")
+    url: str = Field(..., description="Direct booking page URL of the Airbnb listing.")
+
+def flatten_airbnb_result(data):
+    data = json.loads(data)
+    logging.info(data)
+
+    flattened = []
+
+    for key, value in data.items():
+        if isinstance(value, list):
+            for item in value:
+                if isinstance(item, dict):
+                    flattened.append({
+                        "name": item.get("name", ""),
+                        "price": item.get("price", ""),
+                        "duration": item.get("duration", ""),
+                        "location": item.get("location", ""),
+                        "url": item.get("url", "")
+                    })
+
+    return flattened
+
+
+
 
 async def run_airbnb_mcp(destination: str):
     """
     단순 Airbnb MCP 테스트용 함수
     """
-    gemini_key = "AIzaSyCIZZ6gzr9IOQbn8agQvcTmiJ7_udVHldU"
     try:
-        # # Airbnb MCP와 Google Maps MCP 환경 변수 설정
-        # os.environ["GOOGLE_MAPS_API_KEY"] = google_maps_key
-
-        # Airbnb MCP만 연결
         mcp_tools = MultiMCPTools(
             [
                 "npx -y @openbnb/mcp-server-airbnb --ignore-robots-txt",
@@ -43,47 +63,44 @@ async def run_airbnb_mcp(destination: str):
 
         await mcp_tools.connect()
 
-        # Airbnb 전용 Agent
         airbnb_agent = Agent(
             name="Airbnb MCP Test Agent",
             role="Fetch Airbnb listings only",
-            model=Gemini(id="gemini-2.0-flash", api_key=gemini_key),
+            model=OpenAIChat(
+                id=LLM_MODEL,
+                api_key=LLM_API_KEY,
+                temperature=LLM_TEMPERATURE,
+            ),
             description=dedent(
                 """\
                 You are a simple agent that fetches Airbnb listings for a given destination.
                 Only use Airbnb MCP.
                 """
             ),
+            output_schema=AirbnbEntity,
+            use_json_mode=True,
             tools=[mcp_tools],
-            # markdown=True,
-            markdown=False,
+            markdown=True,
         )
 
-        # 테스트 prompt
         prompt = f"""Lists available Airbnb options, including actual prices and availability, for {destination} from 2025-11-01 to 2025-11-05.
 Accommodations in an location will be searched for up to 3 properties that best match your request.
 Include a link to the reservation details page.
-I will be staying in Seoul from 2025 October 25th to 28th.
+
+Return the Airbnb listings in JSON format **as a flat list**.
+Each listing must exactly match this schema:
+{{
+  "name": "...",
+  "price": "...",
+  "duration": "...",
+  "location": "...",
+  "url": "..."
+}}
 """
-#List available Airbnb options for {destination} with real prices and availability.
-
-# Return the found accommodation information in JSON format.
-
-# **JSON SCHEMA EXAMPLE (Follow this exactly):**
-# {{
-#   "result": [
-#     {{
-#       "name": "...",
-#       "price": "...",
-#       "duration": "...",
-#       "location": "...",
-#       "url": "..."
-#     }},
-# }}
 
         response = await airbnb_agent.arun(prompt)
-
-        return response.content
+        result = flatten_airbnb_result(response.content)
+        return result
 
     finally:
         await mcp_tools.close()
