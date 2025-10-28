@@ -1,23 +1,27 @@
 services:
   airbnb-agent-ys:
     image: airbnb-agent
-    container_name: airbnb-agent_ys
+    container_name: airbnb-agent
     volumes:
       - ./airbnb-agent:/app
     ports:
       - "6005:6005"
     # environment:
     #   - LD_LIBRARY_PATH=/usr/local/lib/python3.11/dist-packages/nvidia/cudnn/lib
+    env_file:
+      - .env
     command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6005", "--reload"]
     tty: true
 
   master-agent-ys:
     image: master-agent
-    container_name: master-agent_ys
+    container_name: master-agent
     volumes:
       - ./master-agent:/app
     ports:
       - "6006:6006"
     # environment:
     #   - LD_LIBRARY_PATH=/usr/local/lib/python3.11/dist-packages/nvidia/cudnn/lib
+    env_file:
+      - .env
     command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6006", "--reload"]
