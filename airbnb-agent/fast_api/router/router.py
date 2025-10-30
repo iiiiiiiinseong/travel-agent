@@ -30,5 +30,5 @@ def health():
 
 @router.post("/airbnb_search")
 def airbnb_search(request: AirbnbSearchRequest):
-    restult = {"result": service.run_airbnb(request.destination)}
+    restult = {"result": service.run_airbnb(request)}
     return restult

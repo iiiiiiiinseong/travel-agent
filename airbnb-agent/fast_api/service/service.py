@@ -1,13 +1,11 @@
 import asyncio
-import json
-import logging
-import os
-from textwrap import dedent
-from typing import Dict, List
-
 from agno.agent import Agent
-from agno.models.openai import OpenAIChat
 from agno.tools.mcp import MultiMCPTools
+from agno.models.openai import OpenAIChat
+from textwrap import dedent
+import json
+import os
+import logging
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -25,33 +23,30 @@ class AirbnbEntity(BaseModel):
     location: str = Field(..., description="Description of the location, including nearby landmarks (e.g., 5-minute walk from Hongdae Station).")
     url: str = Field(..., description="Direct booking page URL of the Airbnb listing.")
 
-def flatten_airbnb_result(raw_payload: str):
-    data = json.loads(raw_payload)
+def flatten_airbnb_result(data):
+    data = json.loads(data)
     logging.info(data)
 
     flattened = []
 
-    for value in data.values():
+    for key, value in data.items():
         if isinstance(value, list):
             for item in value:
                 if isinstance(item, dict):
-                    flattened.append(
-                        {
-                            "name": item.get("name", ""),
-                            "price": item.get("price", ""),
-                            "duration": item.get("duration", ""),
-                            "location": item.get("location", ""),
-                            "url": item.get("url", ""),
-                        }
-                    )
+                    flattened.append({
+                        "name": item.get("name", ""),
+                        "price": item.get("price", ""),
+                        "duration": item.get("duration", ""),
+                        "location": item.get("location", ""),
+                        "url": item.get("url", "")
+                    })
 
     return flattened
 
 
 
 
-
-async def run_airbnb_mcp(destination: str):
+async def run_airbnb_mcp(request):
     """
     단순 Airbnb MCP 테스트용 함수
     """
@@ -88,9 +83,11 @@ async def run_airbnb_mcp(destination: str):
             markdown=True,
         )
 
-        prompt = f"""Lists available Airbnb options, including actual prices and availability, for {destination} from 2025-11-01 to 2025-11-05.
+        prompt = f"""List accommodations in {request.destination} for {request.adults} adults from {request.checkin} to {request.checkout}.
 Accommodations in an location will be searched for up to 3 properties that best match your request.
 Include a link to the reservation details page.
+I wish there was a subway station within a 5-minute walk.
+Be sure to only look for accommodations in that area.
 
 Return the Airbnb listings in JSON format **as a flat list**.
 Each listing must exactly match this schema:
@@ -111,6 +108,8 @@ Each listing must exactly match this schema:
         await mcp_tools.close()
 
 
-def run_airbnb(destination: str):
-    """동기 실행용 래퍼."""
-    return asyncio.run(run_airbnb_mcp(destination))
+def run_airbnb(request: str):
+    """
+    동기용 wrapper
+    """
+    return asyncio.run(run_airbnb_mcp(request))
