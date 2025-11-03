@@ -1,11 +1,13 @@
 import asyncio
 from agno.agent import Agent
 from agno.tools.mcp import MultiMCPTools
+from agno.tools.googlesearch import GoogleSearchTools
 from agno.models.openai import OpenAIChat
 from textwrap import dedent
 import json
 import os
 import logging
+import requests
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -13,6 +15,7 @@ logger = logging.getLogger(__name__)
 LLM_MODEL = os.getenv("LLM_MODEL", "gpt-4o-mini")
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.2"))
 LLM_API_KEY = os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY")
+GOOGLE_MAPS_KEY = os.getenv("GOOGLE_MAPS_KEY")
 
 from pydantic import BaseModel, Field
 
@@ -43,10 +46,13 @@ def flatten_airbnb_result(data):
 
     return flattened
 
+async def run_airbnb_mcp(request):
 
-
-
-async def run_airbnb_mcp(destination: str):
+    url = f"https://maps.googleapis.com/maps/api/place/findplacefromtext/json?input={request.destination}&inputtype=textquery&fields=place_id&key={GOOGLE_MAPS_KEY}"
+    response = requests.get(url)
+    data = response.json()
+    place_id = data['candidates'][0]['place_id'] if data['candidates'] else None
+    logging.info(place_id)
     """
     단순 Airbnb MCP 테스트용 함수
     """
@@ -55,11 +61,13 @@ async def run_airbnb_mcp(destination: str):
             [
                 "npx -y @openbnb/mcp-server-airbnb --ignore-robots-txt",
             ],
-            # env={
-            #     "GOOGLE_MAPS_API_KEY": google_maps_key,
-            # },
+            env={
+                "GOOGLE_MAPS_API_KEY": GOOGLE_MAPS_KEY,
+            },
             timeout_seconds=60,
         )
+
+        mcp_tools.debug = True
 
         await mcp_tools.connect()
 
@@ -73,19 +81,46 @@ async def run_airbnb_mcp(destination: str):
             ),
             description=dedent(
                 """\
-                You are a simple agent that fetches Airbnb listings for a given destination.
-                Only use Airbnb MCP.
+                You are an AI specialized in accommodation search that uses the given information to find the right accommodation.
+
+                You have access to:
+                🏨 Airbnb listings with real availability and current pricing
+                🗺️ Google Maps MCP for location services, directions, distance calculations, and local navigation
+                🔍 Web search capabilities for current information, reviews, and travel updates
+
+                Always search for properties that meet your needs without requiring additional information or explanations.
+                Use Google Maps MCP extensively to search for properties.
+                If information is missing, use your best judgment and available tools to fill in the gaps.
                 """
             ),
+            instructions=[
+                "Important: Don't ask questions or ask for clarification. Search for properties that best match your requirements.",
+                "Use all available tools to thoroughly research properties and gather up-to-date information.",
+                "Find suitable accommodation options within the budget using Airbnb MCP with real prices and availability",
+                "Be sure to include your Airbnb direct link for easy booking.",
+                "Use Google Maps MCP extensively to find properties that meet your needs.",
+                "Calculate accurate estimated costs for every aspect of your property and ensure our recommendations fit your budget.",
+                "Use all available tools proactively without asking for permission",
+                "Run a complete and detailed property search with one response, no additional questions required."
+            ],
             output_schema=AirbnbEntity,
             use_json_mode=True,
-            tools=[mcp_tools],
+            tools=[mcp_tools, GoogleSearchTools()],
             markdown=True,
         )
 
-        prompt = f"""Lists available Airbnb options, including actual prices and availability, for {destination} from 2025-11-01 to 2025-11-05.
+        prompt = f"""
+        destination: {request.destination}
+        adults: {request.adults}
+        checkin: {request.checkin}
+        checkout: {request.checkout}
+        place_Id: {place_id}
+        
+Please search for accommodations using the information provided above.
+Please search all information in English.
 Accommodations in an location will be searched for up to 3 properties that best match your request.
 Include a link to the reservation details page.
+Be sure to only look for accommodations in that area.
 
 Return the Airbnb listings in JSON format **as a flat list**.
 Each listing must exactly match this schema:

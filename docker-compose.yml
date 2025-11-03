@@ -1,27 +1,47 @@
 services:
-  airbnb-agent-ys:
+  airbnb-agent:
+    build:
+      context: ./airbnb-agent
+      dockerfile: dockerfile
     image: airbnb-agent
     container_name: airbnb-agent
     volumes:
       - ./airbnb-agent:/app
-    ports:
-      - "6005:6005"
-    # environment:
-    #   - LD_LIBRARY_PATH=/usr/local/lib/python3.11/dist-packages/nvidia/cudnn/lib
     env_file:
       - .env
-    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6005", "--reload"]
+    ports:
+      - "6000:6000"
+    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6000", "--reload"]
     tty: true
 
-  master-agent-ys:
+  master-agent:
+    build:
+      context: ./master-agent
+      dockerfile: dockerfile
     image: master-agent
     container_name: master-agent
     volumes:
       - ./master-agent:/app
-    ports:
-      - "6006:6006"
-    # environment:
-    #   - LD_LIBRARY_PATH=/usr/local/lib/python3.11/dist-packages/nvidia/cudnn/lib
     env_file:
       - .env
-    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6006", "--reload"]
+    ports:
+      - "6001:6001"
+    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6001", "--reload"]
+    tty: true
+
+  streamlit-ui:
+    build:
+      context: .
+      dockerfile: streamlit-ui
+    image: streamlit-ui
+    container_name: streamlit-ui
+    environment:
+      - MASTER_API_URL=http://master-agent:6001
+    ports:
+      - "6002:6002"
+    volumes:
+      - ./streamlit_app.py:/app/streamlit_app.py:ro
+    depends_on:
+      - master-agent
+    command: ["streamlit", "run", "streamlit_app.py", "--server.port", "6002"]
+    tty: true
