@@ -16,7 +16,7 @@ import requests
 import streamlit as st
 
 
-DEFAULT_API_BASE = os.getenv("MASTER_API_URL", "http://localhost:6001")
+DEFAULT_API_BASE = os.getenv("MASTER_API_URL", "http://localhost:6006")
 
 STAGE_SEQUENCE = [
     ("action_plan", "여행 에이전트가 작업 플랜을 설계 중..."),

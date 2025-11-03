@@ -10,8 +10,8 @@ services:
     env_file:
       - .env
     ports:
-      - "6000:6000"
-    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6000", "--reload"]
+      - "6005:6005"
+    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6005", "--reload"]
     tty: true
 
   master-agent:
@@ -25,20 +25,20 @@ services:
     env_file:
       - .env
     ports:
-      - "6001:6001"
-    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6001", "--reload"]
+      - "6006:6006"
+    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6006", "--reload"]
     tty: true
 
-  streamlit-ui:
+  streamlit-ui-ys:
     build:
       context: .
       dockerfile: streamlit-ui
     image: streamlit-ui
-    container_name: streamlit-ui
+    container_name: streamlit-ui-ys
     environment:
       - MASTER_API_URL=http://master-agent:6001
     ports:
-      - "6002:6002"
+      - "6007:6007"
     volumes:
       - ./streamlit_app.py:/app/streamlit_app.py:ro
     depends_on:
