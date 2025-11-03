@@ -3,44 +3,42 @@
 
 ## 통신 규약 (Master ↔ Airbnb Agent)
 
-- 모든 요청은 `X-Request-ID` 헤더를 사용하고 응답에는 동일한 `correlation_id`를 포함한다.
-- Master → Airbnb 요청 페이로드:
+- 모든 요청은 `X-Request-ID` 헤더를 포함해 추적하며, Master는 전달받은 `plan_id`/`correlation_id`를 자체 저장소에 기록한다.
+- Master → Airbnb 요청은 `POST /airbnb_search` JSON 바디로 전송되며, 필드와 타입은 다음과 같다.
   ```json
   {
-    "inputs": {
-      "location": "...",
-      "placeId": "... or null",
-      "checkin": "...",
-      "checkout": "...",
-      "adults": 2,
-      "children": 1,
-      "infants": 0,
-      "pets": 0,
-      "minPrice": 100000,
-      "maxPrice": 400000,
-      "cursor": null
-    },
-    "notes": "숙소 검색 시 참고할 요약"
+    "destination": "서울, 대한민국",
+    "placeId": null,
+    "checkin": "2025-10-28",
+    "checkout": "2025-10-31",
+    "adults": 2,
+    "children": 0,
+    "infants": 0,
+    "pets": 0,
+    "minPrice": 100000,
+    "maxPrice": 300000,
+    "cursor": null
   }
   ```
-- Airbnb → Master 응답 (현재는 목업 데이터):
+  - `destination`은 필수 문자열, 나머지는 선택 입력이며 값이 없으면 `null`로 전달된다.
+  - 숫자 필드는 정수형으로 직렬화되어야 한다. (Streamlit UI와 Master Agent가 변환 처리)
+- Airbnb → Master 응답은 MCP가 반환한 실데이터를 그대로 정규화한다.
   ```json
   {
-    "status": "success",
-    "correlation_id": "...",
     "result": [
       {
-        "name": "Hanok Stay Bukchon",
-        "price": "₩320,000",
+        "name": "Modern, super cozy rooftop pool",
+        "price": "₩229,938",
         "duration": "4 nights",
-        "location": "종로구, 서울",
-        "url": "https://example.com/..."
+        "location": "1 bedroom, 2 beds",
+        "url": "https://www.airbnb.com/rooms/..."
       }
     ],
-    "note": "추가 안내"
+    "note": "Listings fetched via Airbnb MCP integration"
   }
   ```
-- 오류 케이스는 현재 단순 목업 단계이므로 `status: "success"`만 사용한다. 향후 실데이터 연동 시 에러 스키마를 추가로 정의할 예정.
+  - 별도의 `status` 필드는 사용하지 않는다. 실패 시 FastAPI 예외를 통해 오류 응답을 반환하도록 확장 예정.
+
 
 ## Master Orchestrator 아키텍처 (2025-10-21 업데이트)
 
@@ -67,7 +65,7 @@ sequenceDiagram
     alt 액션 플랜 LLM 실패
         Master-->>User: {status:"error", warnings:["LLM 액션 플랜 생성 실패"]}
     else 액션 플랜 성공
-        Master->>Airbnb: POST /process (inputs + X-Request-ID)
+        Master->>Airbnb: POST /airbnb_search (JSON + X-Request-ID)
         alt Airbnb 응답 성공
             Airbnb-->>Master: listings + note + correlation_id
             Master->>Master: generate_travel_itinerary (LLM)
@@ -82,7 +80,7 @@ sequenceDiagram
                 end
             end
         else Airbnb 응답 실패/파싱 오류
-            Master-->>User: {status:"error", warnings:["숙소 검색 실패"]}
+          Master-->>User: {status:"error", warnings:["숙소 검색 실패"]}
         end
     end
 
@@ -103,7 +101,7 @@ sequenceDiagram
     "summary": "서울, 대한민국 숙소 추천 결과입니다.",
     "lodging": {
       "summary": "총 3건",
-      "note": "실제 Airbnb 데이터 연동은 추후 MCP 서버 완성 후 연결됩니다.",
+      "note": "Listings fetched via Airbnb MCP integration",
       "listings": [
         {"name": "...", "price": "...", "duration": "...", "location": "...", "url": "..."}
       ]
@@ -180,7 +178,7 @@ OPENAI_API_KEY=
 TASK_MAX_ATTEMPTS=2
 
 # 에이전트 엔드포인트
-AIRBNB_AGENT_URL=http://airbnb-agent-is:6000/process
+AIRBNB_AGENT_URL=http://airbnb-agent-is:6000/airbnb_search
 AIRBNB_AGENT_TIMEOUT=30
 MAPS_AGENT_URL=http://maps-agent:6002/process      # 미구현
 FLIGHTS_AGENT_URL=http://flights-agent:6003/process # 미구현

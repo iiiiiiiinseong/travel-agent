@@ -85,25 +85,34 @@ def _render_stage_progress(
     stage_metrics = stage_state.get("stage_metrics", [])
     current_stage = stage_state.get("current_stage")
     total = len(STAGE_SEQUENCE)
-    completed = {metric.get("stage"): metric for metric in stage_metrics}
+    metrics_by_stage = {metric.get("stage"): metric for metric in stage_metrics}
     lines: List[str] = []
 
     for idx, (stage_key, hint_text) in enumerate(STAGE_SEQUENCE):
-        metric = completed.get(stage_key)
+        metric = metrics_by_stage.get(stage_key)
         if metric:
             status = metric.get("status")
-            icon = "✅" if status == "success" else "⚠️"
-            duration = _format_duration(metric.get("duration_ms", 0))
-            line = f"{idx + 1}. {icon} {hint_text} — {duration}"
+            if status == "success":
+                icon = "✅"
+                duration = _format_duration(metric.get("duration_ms", 0))
+                line = f"{idx + 1}. {icon} {hint_text} — {duration}"
+            elif status == "in_progress":
+                icon = "▶️"
+                line = f"{idx + 1}. {icon} {hint_text}"
+            else:
+                icon = "⚠️"
+                duration = _format_duration(metric.get("duration_ms", 0))
+                line = f"{idx + 1}. {icon} {hint_text} — {duration}"
             if metric.get("message"):
                 line += f"\n    ↳ {metric['message']}"
             lines.append(line)
         else:
-            icon = "▶️" if current_stage == stage_key or len(completed) == idx else "⏳"
+            icon = "🔜" if current_stage == stage_key else "⏳"
             lines.append(f"{idx + 1}. {icon} {hint_text}")
 
     placeholder.markdown("\n".join(lines))
-    progress_value = len(completed) / total if total else 0
+    num_success = sum(1 for metric in stage_metrics if metric.get("status") == "success")
+    progress_value = num_success / total if total else 0
     progress_bar.progress(progress_value if progress_value < 1 else 1.0)
 
 
