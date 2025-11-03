@@ -141,8 +141,8 @@ Each listing must exactly match this schema:
         await mcp_tools.close()
 
 
-def run_airbnb(destination: str):
+def run_airbnb(request: str):
     """
     동기용 wrapper
     """
-    return asyncio.run(run_airbnb_mcp(destination))
+    return asyncio.run(run_airbnb_mcp(request))

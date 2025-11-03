@@ -1,12 +1,9 @@
-agno
-langchain
-langgraph
+agno[mcp]
 fastapi
 streamlit
 icalendar
-google-search-results
+jsons
 
 openai
-mcp
 googlesearch-python
 pycountry
