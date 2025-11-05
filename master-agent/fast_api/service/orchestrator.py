@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import logging
 import time
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import quote_plus, urlparse
 
 from starlette.concurrency import run_in_threadpool
 
 from .airbnb_client import call_airbnb
+from .content_client import call_content_agent
 from .llm import (
     LLMInvocationError,
     generate_action_plan,
@@ -64,6 +67,7 @@ def _normalize_stage(stage: Optional[str]) -> Optional[PlanRetryStage]:
     valid: Dict[str, PlanRetryStage] = {
         "full": "full",
         "action_plan": "action_plan",
+        "content": "content",
         "lodging": "lodging",
         "itinerary": "itinerary",
         "review": "review",
@@ -89,9 +93,172 @@ def _attach_user_note(payload: Dict[str, Any], note_text: Optional[str]) -> Dict
     return payload
 
 
+def _ensure_content_result(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    if not raw:
+        return {
+            "status": "empty",
+            "summary": "콘텐츠 결과를 확보하지 못했습니다.",
+            "research": [],
+            "recommendations": [],
+            "metadata": {
+                "generated_at": current_timestamp(),
+                "filters": {},
+                "tool_usage": [],
+            },
+        }
+
+    content = copy.deepcopy(raw)
+    content.setdefault("status", "success")
+    content.setdefault("summary", "")
+    content.setdefault("research", [])
+    content.setdefault("recommendations", [])
+    metadata = content.setdefault("metadata", {})
+    metadata.setdefault("generated_at", current_timestamp())
+    metadata.setdefault("filters", {})
+    metadata.setdefault("tool_usage", [])
+    destination = metadata.get("filters", {}).get("destination")
+
+    def _clean_str(value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return str(value).strip() or None
+
+    def _as_list(value: Any) -> List[str]:
+        if not value:
+            return []
+        if isinstance(value, list):
+            return [str(item).strip() for item in value if str(item).strip()]
+        if isinstance(value, str):
+            parts = [part.strip() for part in value.split(",") if part.strip()]
+            return parts if parts else [value.strip()]
+        return [str(value).strip()]
+
+    def _coerce_float(value: Any) -> Optional[float]:
+        if value is None or value == "":
+            return None
+        try:
+            return float(str(value).replace(",", ""))
+        except (ValueError, TypeError):
+            return None
+
+    def _coerce_int(value: Any) -> Optional[int]:
+        if value is None or value == "":
+            return None
+        try:
+            cleaned = str(value).replace(",", "")
+            return int(float(cleaned))
+        except (ValueError, TypeError):
+            return None
+
+    def _normalize_recommendations(items: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        normalized: List[Dict[str, Any]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            entry = copy.deepcopy(item)
+            place_id = _clean_str(entry.get("id") or entry.get("place_id"))
+            original_url = _clean_str(entry.get("url"))
+            map_url = _clean_str(
+                entry.get("map_url")
+                or entry.get("google_maps_url")
+                or entry.get("google_map_url")
+                or entry.get("maps_url")
+                or entry.get("google_maps_place_url")
+                or entry.get("place_url")
+            )
+
+            detail_url = None
+            if original_url:
+                domain = urlparse(original_url).netloc.lower()
+                if domain and "google" not in domain:
+                    detail_url = original_url
+                else:
+                    map_url = map_url or original_url
+
+            if not map_url and place_id:
+                map_url = f"https://www.google.com/maps/place/?q=place_id:{place_id}"
+            if not map_url:
+                name = _clean_str(entry.get("name"))
+                if name:
+                    query = f"{name} {destination}" if destination else name
+                    map_url = f"https://www.google.com/maps/search/?api=1&query={quote_plus(query)}"
+
+            entry["url"] = detail_url or map_url
+            entry["map_url"] = map_url
+
+            entry["highlights"] = _as_list(entry.get("highlights"))
+            entry["tags"] = _as_list(entry.get("tags"))
+            entry["signature_menu"] = _as_list(entry.get("signature_menu"))
+            entry["price_range"] = _clean_str(entry.get("price_range"))
+            entry["average_spend"] = _clean_str(entry.get("average_spend") or entry.get("average_price"))
+            entry["tips"] = _clean_str(entry.get("tips"))
+            entry["rating"] = _coerce_float(entry.get("rating"))
+            entry["review_count"] = _coerce_int(entry.get("review_count"))
+            normalized.append(entry)
+        return normalized
+
+    recommendations = content.get("recommendations", [])
+    if isinstance(recommendations, list):
+        normalized = _normalize_recommendations(recommendations)
+        content["recommendations"] = normalized
+        content.setdefault("primary_items", normalized[:4])
+        content.setdefault("alternative_items", normalized[4:8])
+        if normalized:
+            sample_urls = [item.get("map_url") or item.get("url") for item in normalized[:3]]
+            logger.info("콘텐츠 추천 지도 URL 샘플: %s", sample_urls)
+    return content
+
+
+async def _run_content_stage(
+    trip_request: Dict[str, Any],
+    action_plan: Dict[str, Any],
+    correlation_id: str,
+    record: Dict[str, Any],
+    timeline: StageTimeline,
+    *,
+    update_current_stage: bool = True,
+) -> Tuple[Dict[str, Any], str, Optional[str]]:
+    timeline.start("content")
+    if update_current_stage:
+        set_current_stage(record, "content")
+    update_stage_metrics(record, timeline)
+
+    raw_result = await run_in_threadpool(call_content_agent, trip_request, action_plan, correlation_id)
+    content_result = _ensure_content_result(raw_result)
+
+    status = content_result.get("status", "success")
+    recommendations = content_result.get("recommendations", [])
+    summary_text = content_result.get("summary") or None
+
+    if raw_result is None:
+        stage_status = "error"
+        message = "콘텐츠 정보를 불러오지 못했습니다."
+    elif status == "error":
+        stage_status = "error"
+        message = summary_text or "콘텐츠 수집 중 오류가 발생했습니다."
+    elif status in {"empty", "partial"}:
+        stage_status = "partial"
+        message = summary_text or "일부 콘텐츠만 확보했습니다."
+    else:
+        stage_status = "success" if recommendations else "partial"
+        message = summary_text or ("추천 결과가 없습니다." if not recommendations else None)
+
+    if not message and summary_text:
+        message = summary_text
+
+    timeline.end("content", stage_status, message)
+    update_stage_metrics(record, timeline)
+    record["content_result"] = content_result
+    return content_result, stage_status, message
+
+
 async def _assemble_final_plan(
     trip_request: Dict[str, Any],
     action_plan: Dict[str, Any],
+    content_result: Dict[str, Any],
     airbnb_result,
     correlation_id: str,
     plan_id: str,
@@ -99,6 +266,7 @@ async def _assemble_final_plan(
     started_at: float,
     timeline: StageTimeline,
 ) -> Dict[str, Any]:
+    content_result = _ensure_content_result(content_result)
     summary = f"{trip_request.get('destination', '여행지')} 숙소 추천 결과입니다."
     lodging_section = TravelPlanSection(
         summary=f"총 {len(airbnb_result.result)}건",
@@ -111,7 +279,7 @@ async def _assemble_final_plan(
     update_stage_metrics(record, timeline)
     try:
         itinerary_markdown = await generate_travel_itinerary(
-            trip_request, airbnb_result, action_plan, correlation_id
+            trip_request, airbnb_result, action_plan, content_result, correlation_id
         )
     except LLMInvocationError as exc:
         logger.error("여행 일정 패키징 실패 (correlation_id=%s, error=%s)", correlation_id, exc)
@@ -134,6 +302,7 @@ async def _assemble_final_plan(
                 "duration_ms": duration_ms,
                 "stage_metrics": timeline.to_response(),
             },
+            "content": content_result,
             "action_plan_raw": action_plan,
             "original_request": copy.deepcopy(trip_request),
         }
@@ -187,6 +356,7 @@ async def _assemble_final_plan(
                 "listings": [listing.dict() for listing in report.lodging.listings],
             },
             "itinerary_markdown": itinerary_markdown,
+            "content": content_result,
         },
         "review": review,
         "metadata": {
@@ -194,6 +364,7 @@ async def _assemble_final_plan(
             "duration_ms": duration_ms,
             "stage_metrics": timeline.to_response(),
         },
+        "content": content_result,
         "action_plan_raw": action_plan,
         "original_request": copy.deepcopy(trip_request),
     }
@@ -274,11 +445,46 @@ async def orchestrate_plan(
     update_stage_metrics(record, timeline)
     record["action_plan"] = copy.deepcopy(action_plan)
 
-    timeline.start("lodging")
-    set_current_stage(record, "lodging")
+    set_current_stage(record, "agents")
+    timeline.start("agents")
     update_stage_metrics(record, timeline)
-    airbnb_inputs = action_plan.get("inputs", {})
-    airbnb_result = await run_in_threadpool(call_airbnb, airbnb_inputs, correlation_id)
+
+    content_task = asyncio.create_task(
+        _run_content_stage(
+            trip_request,
+            action_plan,
+            correlation_id,
+            record,
+            timeline,
+            update_current_stage=False,
+        )
+    )
+    lodging_task = asyncio.create_task(
+        _run_lodging_stage(
+            action_plan,
+            correlation_id,
+            record,
+            timeline,
+            update_current_stage=False,
+        )
+    )
+
+    content_result, content_status, content_message = await content_task
+    airbnb_result, lodging_status, lodging_message = await lodging_task
+
+    agent_messages = [msg for msg in (content_message, lodging_message) if msg]
+    if lodging_status == "error" and content_status == "error":
+        agents_status = "error"
+    elif lodging_status == "success" and content_status == "success":
+        agents_status = "success"
+    else:
+        agents_status = "partial"
+
+    if agents_status in {"partial", "error"} and not agent_messages:
+        agent_messages.append("일부 에이전트 작업이 완료되지 않았습니다.")
+
+    timeline.end("agents", agents_status, "; ".join(agent_messages) if agent_messages else None)
+    update_stage_metrics(record, timeline)
 
     if airbnb_result is None:
         logger.error(
@@ -287,8 +493,6 @@ async def orchestrate_plan(
             plan_id,
         )
         duration_ms = int((time.time() - started_at) * 1000)
-        timeline.end("lodging", "error", "숙소 정보를 불러오지 못했습니다.")
-        update_stage_metrics(record, timeline)
         response = {
             "status": "error",
             "message": "숙소 정보를 불러오지 못했습니다.",
@@ -305,6 +509,7 @@ async def orchestrate_plan(
                 "duration_ms": duration_ms,
                 "stage_metrics": timeline.to_response(),
             },
+            "content": content_result,
             "action_plan_raw": action_plan,
             "original_request": copy.deepcopy(trip_request),
         }
@@ -312,13 +517,10 @@ async def orchestrate_plan(
         record_plan_history(record, response)
         return response
 
-    timeline.end("lodging", "success")
-    update_stage_metrics(record, timeline)
-    record["airbnb_result"] = airbnb_result.dict()
-
     return await _assemble_final_plan(
         trip_request,
         action_plan,
+        content_result,
         airbnb_result,
         correlation_id,
         plan_id,
@@ -368,6 +570,42 @@ async def rerun_plan(
     started_at = time.time()
     timeline = StageTimeline()
 
+    if stage_value == "content":
+        action_plan = record.get("action_plan")
+        if action_plan is None:
+            response = await orchestrate_plan(
+                trip_request,
+                correlation_id=correlation_id,
+                plan_id=plan_id,
+            )
+            return _attach_user_note(response, note_text)
+
+        content_result, _, _ = await _run_content_stage(
+            trip_request,
+            action_plan,
+            correlation_id,
+            record,
+            timeline,
+            update_current_stage=True,
+        )
+        airbnb_snapshot = record.get("airbnb_result")
+        if airbnb_snapshot is None:
+            return await rerun_plan(plan_id, "lodging", correlation_id)
+
+        airbnb_result = AirbnbResult(**airbnb_snapshot)
+        response = await _assemble_final_plan(
+            trip_request,
+            action_plan,
+            content_result,
+            airbnb_result,
+            correlation_id,
+            plan_id,
+            record,
+            started_at,
+            timeline,
+        )
+        return _attach_user_note(response, note_text)
+
     if stage_value == "lodging":
         action_plan = record.get("action_plan")
         regenerate_plan = action_plan is None or bool(note_text)
@@ -380,18 +618,32 @@ async def rerun_plan(
             update_stage_metrics(record, timeline)
             record["action_plan"] = copy.deepcopy(action_plan)
 
-        timeline.start("lodging")
-        set_current_stage(record, "lodging")
-        update_stage_metrics(record, timeline)
-        airbnb_result = await run_in_threadpool(call_airbnb, action_plan.get("inputs", {}), correlation_id)
+        content_snapshot = record.get("content_result")
+        if content_snapshot is None:
+            content_result, _, _ = await _run_content_stage(
+                trip_request,
+                action_plan,
+                correlation_id,
+                record,
+                timeline,
+                update_current_stage=True,
+            )
+        else:
+            content_result = _ensure_content_result(content_snapshot)
+
+        airbnb_result, lodging_status, lodging_message = await _run_lodging_stage(
+            action_plan,
+            correlation_id,
+            record,
+            timeline,
+            update_current_stage=True,
+        )
         if airbnb_result is None:
             logger.error("재실행 중 숙소 결과를 가져오지 못했습니다. (plan_id=%s)", plan_id)
             duration_ms = int((time.time() - started_at) * 1000)
-            timeline.end("lodging", "error", "숙소 정보를 불러오지 못했습니다.")
-            update_stage_metrics(record, timeline)
             response = {
                 "status": "error",
-                "message": "숙소 정보를 불러오지 못했습니다.",
+                "message": lodging_message or "숙소 정보를 불러오지 못했습니다.",
                 "correlation_id": correlation_id,
                 "plan_id": plan_id,
                 "review": {
@@ -405,6 +657,7 @@ async def rerun_plan(
                     "duration_ms": duration_ms,
                     "stage_metrics": timeline.to_response(),
                 },
+                "content": content_result,
                 "action_plan_raw": action_plan,
                 "original_request": copy.deepcopy(trip_request),
             }
@@ -420,6 +673,7 @@ async def rerun_plan(
         response = await _assemble_final_plan(
             trip_request,
             action_plan,
+            content_result,
             airbnb_result,
             correlation_id,
             plan_id,
@@ -439,6 +693,7 @@ async def rerun_plan(
         return await _assemble_final_plan(
             trip_request,
             action_plan,
+            _ensure_content_result(record.get("content_result")),
             airbnb_result,
             correlation_id,
             plan_id,
@@ -497,6 +752,7 @@ async def rerun_plan(
                 "plan": plan_section,
                 "action_plan_raw": record.get("action_plan"),
                 "original_request": copy.deepcopy(trip_request),
+                "content": _ensure_content_result(record.get("content_result")),
             }
             response = _attach_available_actions(response)
             response = _attach_user_note(response, note_text)
@@ -532,6 +788,7 @@ async def rerun_plan(
         set_current_stage(record, "complete")
         refreshed = _attach_available_actions(refreshed)
         refreshed = _attach_user_note(refreshed, note_text)
+        refreshed["content"] = _ensure_content_result(record.get("content_result"))
         record_plan_history(record, refreshed)
         return refreshed
 
@@ -612,3 +869,29 @@ async def submit_feedback(
 
 def get_plan_status(plan_id: str) -> Dict[str, Any]:
     return storage_get_plan_status(plan_id)
+async def _run_lodging_stage(
+    action_plan: Dict[str, Any],
+    correlation_id: str,
+    record: Dict[str, Any],
+    timeline: StageTimeline,
+    *,
+    update_current_stage: bool = True,
+) -> Tuple[Optional[AirbnbResult], str, Optional[str]]:
+    timeline.start("lodging")
+    if update_current_stage:
+        set_current_stage(record, "lodging")
+    update_stage_metrics(record, timeline)
+
+    airbnb_inputs = action_plan.get("inputs", {})
+    airbnb_result = await run_in_threadpool(call_airbnb, airbnb_inputs, correlation_id)
+
+    if airbnb_result is None:
+        message = "숙소 정보를 불러오지 못했습니다."
+        timeline.end("lodging", "error", message)
+        update_stage_metrics(record, timeline)
+        return None, "error", message
+
+    timeline.end("lodging", "success")
+    update_stage_metrics(record, timeline)
+    record["airbnb_result"] = airbnb_result.dict()
+    return airbnb_result, "success", None

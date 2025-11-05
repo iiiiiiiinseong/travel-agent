@@ -22,6 +22,7 @@ def create_plan_record(plan_id: str, correlation_id: str, trip_request: Dict[str
         "correlation_id": correlation_id,
         "request": copy.deepcopy(trip_request),
         "action_plan": None,
+        "content_result": None,
         "airbnb_result": None,
         "history": [],
         "feedback": [],

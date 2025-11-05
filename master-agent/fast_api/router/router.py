@@ -43,14 +43,14 @@ class FeedbackRequest(BaseModel):
     plan_id: str = Field(..., description="피드백을 남길 플랜 ID")
     rating: Optional[int] = Field(default=None, ge=1, le=5, description="5점 만점 사용자 평점")
     comment: Optional[str] = Field(default=None, max_length=2000, description="자유 입력 피드백",)
-    target_stage: Optional[str] = Field(default=None, description="피드백 대상 단계 (overall/lodging/itinerary/review)")
-    retrigger_stage: Optional[str] = Field(default=None, description="재실행을 원하는 단계 (full/action_plan/lodging/itinerary/review)",)
+    target_stage: Optional[str] = Field(default=None, description="피드백 대상 단계 (overall/content/lodging/itinerary/review)")
+    retrigger_stage: Optional[str] = Field(default=None, description="재실행을 원하는 단계 (full/action_plan/content/lodging/itinerary/review)",)
     source: Optional[str] = Field(default="user", description="피드백 출처 (예: user/tester)")
     user_action: Optional[str] = Field(default=None, description="사용자 친화 액션 키 (예: regenerate_all, refresh_lodging)",)
 
 
 class RetryRequest(BaseModel):
-    stage: Literal["full", "action_plan", "lodging", "itinerary", "review"] = Field("full", description="재실행을 시작할 단계")
+    stage: Literal["full", "action_plan", "content", "lodging", "itinerary", "review"] = Field("full", description="재실행을 시작할 단계")
     user_action: Optional[str] = Field(default=None, description="사용자 친화 액션 키 (예: regenerate_all, refresh_itinerary)",)
     notes: Optional[str] = Field(default=None, description="재실행 시 반영하고 싶은 수정 요청 메모",)
 

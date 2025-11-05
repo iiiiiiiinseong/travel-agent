@@ -30,11 +30,13 @@ class TravelReport(BaseModel):
     itinerary_markdown: str
 
 
-PlanRetryStage = Literal["full", "action_plan", "lodging", "itinerary", "review"]
+PlanRetryStage = Literal["full", "action_plan", "content", "lodging", "itinerary", "review"]
 
 
 STAGE_LABELS: Dict[str, str] = {
     "action_plan": "여행 플랜 설계",
+    "agents": "에이전트 협업",
+    "content": "여행 콘텐츠 수집",
     "lodging": "숙소 정보 수집",
     "itinerary": "맞춤 일정 생성",
     "review": "플랜 품질 검토",
@@ -52,6 +54,11 @@ USER_ACTION_OPTIONS: Dict[str, Dict[str, str]] = {
         "stage": "lodging",
         "label": "숙소 추천만 새로 받기",
         "description": "기존 플랜을 유지하고 숙소 추천 단계만 다시 실행합니다.",
+    },
+    "refresh_content": {
+        "stage": "content",
+        "label": "콘텐츠 다시 찾기",
+        "description": "구축된 플랜을 유지하고 여행 콘텐츠 추천만 새로 수집합니다.",
     },
     "refresh_itinerary": {
         "stage": "itinerary",

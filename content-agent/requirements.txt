@@ -1,0 +1,7 @@
+agno[mcp]
+fastapi
+uvicorn[standard]
+httpx
+pydantic
+python-dotenv
+openai

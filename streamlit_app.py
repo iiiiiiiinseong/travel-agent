@@ -16,15 +16,22 @@ import requests
 import streamlit as st
 
 
-DEFAULT_API_BASE = os.getenv("MASTER_API_URL", "http://localhost:6001")
+DEFAULT_API_BASE = os.getenv("MASTER_API_URL") or ""
 
 STAGE_SEQUENCE = [
     ("action_plan", "여행 에이전트가 작업 플랜을 설계 중..."),
-    ("lodging", "숙소 정보를 수집하는 중..."),
+    ("agents", "협업 에이전트들이 작업 중..."),
     ("itinerary", "맞춤 일정을 구성하는 중..."),
     ("review", "여행 플랜을 검토하고 있습니다..."),
     ("finalize", "결과를 정리하는 중..."),
 ]
+
+PARALLEL_STAGE_MAP = {
+    "agents": [
+        ("content", "콘텐츠 수집"),
+        ("lodging", "숙소 수집"),
+    ],
+}
 
 STAGE_HINTS = [label for _, label in STAGE_SEQUENCE]
 
@@ -38,6 +45,11 @@ DEFAULT_ACTIONS = {
         "stage": "lodging",
         "label": "숙소 추천만 새로 받기",
         "description": "숙소 추천부터 이후 단계까지 다시 실행합니다.",
+    },
+    "refresh_content": {
+        "stage": "content",
+        "label": "콘텐츠 다시 찾기",
+        "description": "여행 콘텐츠 추천만 새로 수집하고 이후 단계를 업데이트합니다.",
     },
     "refresh_itinerary": {
         "stage": "itinerary",
@@ -54,7 +66,7 @@ DEFAULT_ACTIONS = {
 
 def _safe_post(url: str, payload: Dict[str, Any], headers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     try:
-        response = requests.post(url, json=payload, headers=headers or {}, timeout=60)
+        response = requests.post(url, json=payload, headers=headers or {})
         response.raise_for_status()
         return response.json()
     except requests.RequestException as exc:  # pragma: no cover - UI 피드백용
@@ -63,7 +75,7 @@ def _safe_post(url: str, payload: Dict[str, Any], headers: Optional[Dict[str, st
 
 def _safe_get(url: str) -> Optional[Dict[str, Any]]:
     try:
-        response = requests.get(url, timeout=10)
+        response = requests.get(url)
         if response.status_code == 404:
             return None
         response.raise_for_status()
@@ -86,6 +98,7 @@ def _render_stage_progress(
     current_stage = stage_state.get("current_stage")
     total = len(STAGE_SEQUENCE)
     metrics_by_stage = {metric.get("stage"): metric for metric in stage_metrics}
+    stage_keys = {stage_key for stage_key, _ in STAGE_SEQUENCE}
     lines: List[str] = []
 
     for idx, (stage_key, hint_text) in enumerate(STAGE_SEQUENCE):
@@ -103,15 +116,38 @@ def _render_stage_progress(
                 icon = "⚠️"
                 duration = _format_duration(metric.get("duration_ms", 0))
                 line = f"{idx + 1}. {icon} {hint_text} — {duration}"
-            if metric.get("message"):
+            if metric.get("message") and stage_key not in PARALLEL_STAGE_MAP:
                 line += f"\n    ↳ {metric['message']}"
             lines.append(line)
+            if stage_key in PARALLEL_STAGE_MAP:
+                for sub_key, sub_label in PARALLEL_STAGE_MAP[stage_key]:
+                    sub_metric = metrics_by_stage.get(sub_key)
+                    if not sub_metric:
+                        continue
+                    sub_status = sub_metric.get("status")
+                    sub_icon = "🟢" if sub_status == "success" else "⚠️" if sub_status not in {"in_progress", "success"} else "▶️"
+                    sub_duration = _format_duration(sub_metric.get("duration_ms", 0))
+                    sub_message = sub_metric.get("message")
+                    sub_line = f"    • {sub_icon} {sub_label} — {sub_status}"
+                    if sub_status == "success":
+                        sub_line = f"    • ✅ {sub_label} — {sub_duration}"
+                    elif sub_status == "in_progress":
+                        sub_line = f"    • ▶️ {sub_label}"
+                    if sub_status not in {"success", "in_progress"}:
+                        sub_line = f"    • ⚠️ {sub_label} — {sub_status}"
+                    if sub_message:
+                        sub_line += f"\n       ↳ {sub_message}"
+                    lines.append(sub_line)
         else:
             icon = "🔜" if current_stage == stage_key else "⏳"
             lines.append(f"{idx + 1}. {icon} {hint_text}")
 
     placeholder.markdown("\n".join(lines))
-    num_success = sum(1 for metric in stage_metrics if metric.get("status") == "success")
+    num_success = sum(
+        1
+        for metric in stage_metrics
+        if metric.get("status") == "success" and metric.get("stage") in stage_keys
+    )
     progress_value = num_success / total if total else 0
     progress_bar.progress(progress_value if progress_value < 1 else 1.0)
 
@@ -125,6 +161,7 @@ def _call_with_stage_progress(
 ) -> Dict[str, Any]:
     placeholder = st.empty()
     progress = st.progress(0)
+    last_stage_state: Dict[str, Any] = {}
 
     def _render(stage_state: Dict[str, Any]) -> None:
         if stage_state:
@@ -138,21 +175,27 @@ def _call_with_stage_progress(
         future = executor.submit(_safe_post, url, payload, headers)
         while not future.done():
             stage_state = _fetch_stage_state(api_base, plan_id)
+            if stage_state:
+                last_stage_state = stage_state
             _render(stage_state)
             time.sleep(1.0)
         try:
             result = future.result()
         except RuntimeError as exc:
-            placeholder.error(str(exc))
-            progress.empty()
-            raise
+            fallback = (last_stage_state or {}).get("last_response")
+            if fallback:
+                result = fallback
+            else:
+                placeholder.error(str(exc))
+                progress.empty()
+                raise
 
     final_state = {
         "stage_metrics": result.get("metadata", {}).get("stage_metrics", []),
         "current_stage": "complete",
     }
     if not final_state["stage_metrics"]:
-        final_state = _fetch_stage_state(api_base, plan_id)
+        final_state = last_stage_state or _fetch_stage_state(api_base, plan_id)
     _render(final_state)
     progress.progress(1.0)
     return result
@@ -184,6 +227,72 @@ def _render_timeline(stage_metrics: List[Dict[str, Any]]) -> None:
             st.caption(message)
 
 
+def _render_content_recommendations(content_block: Dict[str, Any]) -> None:
+    st.markdown("#### 여행 콘텐츠 추천")
+    if not content_block:
+        st.info("콘텐츠 추천 데이터가 없습니다.")
+        return
+
+    metadata = content_block.get("metadata", {})
+    cols = st.columns(2)
+
+    def _render_list(target: List[Dict[str, Any]], title: str, container) -> None:
+        with container:
+            st.markdown(f"**{title}**")
+            if not target:
+                st.write("추천 항목이 없습니다.")
+                return
+            for item in target[:8]:
+                name = item.get("name", "이름 미정")
+                category = item.get("category", "-")
+                rating = item.get("rating")
+                review_count = item.get("review_count")
+                desc = item.get("description") or item.get("summary") or ""
+                detail_url = item.get("url")
+                map_url = item.get("map_url") or (detail_url if detail_url and "google" in detail_url.lower() else None)
+                chips = ", ".join(item.get("tags") or [])
+                price_range = item.get("price_range")
+                average_spend = item.get("average_spend")
+                signature_menu = item.get("signature_menu") or []
+                tips = item.get("tips")
+                header = f"- **{name}** ({category})"
+                if rating:
+                    header += f" ⭐ {rating}"
+                if review_count:
+                    header += f" ({review_count} reviews)"
+                st.markdown(header)
+                if desc:
+                    truncated = desc if len(desc) <= 160 else desc[:157] + "..."
+                    st.caption(truncated)
+                if chips:
+                    st.caption(f"태그: {chips}")
+                info_bits = []
+                if price_range:
+                    info_bits.append(f"가격대 {price_range}")
+                if average_spend:
+                    info_bits.append(f"객단가 {average_spend}")
+                if info_bits:
+                    st.caption(" · ".join(info_bits))
+                if signature_menu:
+                    st.caption("대표 메뉴: " + ", ".join(signature_menu[:4]))
+                if tips:
+                    st.caption(f"Tip: {tips}")
+                primary_link = detail_url or map_url
+                if primary_link:
+                    st.caption(f"[자세히 보기]({primary_link})")
+                if map_url:
+                    label = "지도 보기" if not (map_url == primary_link) else "지도 상세"
+                    st.caption(f"[{label}]({map_url})")
+
+    _render_list(content_block.get("primary_items", []), "우선 추천", cols[0])
+    _render_list(content_block.get("alternative_items", []), "대안 추천", cols[1])
+
+    meta_line = f"생성 시각: {metadata.get('generated_at', '-')}"
+    if metadata.get("fallback_used"):
+        meta_line += " · 일부 데이터는 기본값으로 대체되었습니다."
+    st.caption(meta_line)
+
+
 def _render_plan_details(plan_result: Dict[str, Any]) -> None:
     status = plan_result.get("status", "unknown")
     st.subheader("플랜 결과")
@@ -212,6 +321,11 @@ def _render_plan_details(plan_result: Dict[str, Any]) -> None:
         with cols[1]:
             st.markdown("#### 여행 일정")
             st.markdown(plan.get("itinerary_markdown", "_생성된 일정이 없습니다._"))
+        content_block = plan.get("content") or plan_result.get("content")
+        if content_block:
+            _render_content_recommendations(content_block)
+        else:
+            st.info("콘텐츠 추천 정보가 아직 포함되지 않았습니다.")
 
     review = plan_result.get("review")
     if review:

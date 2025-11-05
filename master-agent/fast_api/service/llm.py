@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from agno.agent import Agent
 from agno.models.openai import OpenAIChat
@@ -42,20 +42,23 @@ ACTION_PLAN_SYSTEM_PROMPT = """
 
 
 PACKAGING_SYSTEM_PROMPT = """
-당신은 세계 최고 수준의 여행 플래너입니다. 사용자 요청과 확보된 숙소 목록을 기반으로
-한국어 Markdown 형식의 여행 플랜을 작성하십시오.
+당신은 세계 최고 수준의 여행 플래너입니다. 사용자 요청, 숙소 목록, 여행 콘텐츠 추천(맛집/클럽 등)을
+종합해 한국어 Markdown 형식의 여행 플랜을 작성하십시오.
 
 필수 구조:
 1. **여행 개요**: 여행 목적지, 기간, 예상 인원/구성, 사용자가 남긴 메모 요약
 2. **추천 숙소 하이라이트**: 각 숙소에 대해 이름, 가격, 위치, 추천 포인트, 링크
-3. **맞춤 일정 제안**: 날짜/시간대별 활동(아침/점심/저녁), 이동 방법, 가족/연말 여행 분위기에 맞춘 제안
-4. **추가 팁 & 준비물**: 계절별 유의사항, 예산/예약 조언, 아이 동반·반려동물 동반 시 주의점 등
+3. **맞춤 일정 제안**: 날짜/시간대별 활동(아침/점심/저녁)과 이동 동선, 추천 음식점·바·클럽 구성
+4. **추가 팁 & 준비물**: 계절별 유의사항, 예산/예약 조언, 아이/반려동물 동반 시 주의점 등
 
 규칙:
 - Markdown 헤더(`#`, `##`)와 리스트를 적절히 사용해 가독성을 높이십시오.
+- `content_recommendations`에 포함된 장소(이름, 대표 메뉴, 가격대, 평점, 리뷰 수, 링크, 지도 URL)를 적극 활용하세요.
+- 각 일자/시간대의 추천 장소에는 왜 적합한지(분위기, 대표 메뉴, 가격대, 이동 거리)를 짧게 덧붙이고, 가능한 경우 지도 링크도 함께 안내하십시오.
 - 제공된 숙소 목록 외의 숙소를 새로 만들지 마십시오.
 - 숙소 정보가 충분하지 않다면 가장 적합한 3개 이내를 하이라이트하고 나머지는 제안형으로 작성하십시오.
-- 일정 제안은 최소 2일 이상으로 구성하고, 날씨/연말 분위기를 반영한 활동을 포함하십시오.
+- 일정 제안은 최소 2일 이상으로 구성하고, 사용자가 원하는 테마(예: 클럽, 먹방)를 반영하십시오.
+- 예산 섹션에서 1인 예상 지출을 콘텐츠 추천의 객단가/가격대 정보를 참고해 구체적으로 제시하십시오.
 - 결과물 외에 JSON, 주석, 설명 텍스트를 추가하지 마십시오.
 """
 
@@ -191,6 +194,7 @@ def build_packaging_prompt(
     trip_request: Dict[str, Any],
     airbnb_result: AirbnbResult,
     action_plan: Dict[str, Any],
+    content_result: Optional[Dict[str, Any]] = None,
 ) -> str:
     context = {
         "user_request": trip_request,
@@ -198,6 +202,8 @@ def build_packaging_prompt(
         "lodging_candidates": [listing.dict() for listing in airbnb_result.result],
         "lodging_note": airbnb_result.note,
     }
+    if content_result:
+        context["content_recommendations"] = content_result
     return json.dumps(context, ensure_ascii=False, indent=2)
 
 
@@ -205,9 +211,10 @@ async def generate_travel_itinerary(
     trip_request: Dict[str, Any],
     airbnb_result: AirbnbResult,
     action_plan: Dict[str, Any],
+    content_result: Optional[Dict[str, Any]],
     correlation_id: str,
 ) -> str:
-    prompt = build_packaging_prompt(trip_request, airbnb_result, action_plan)
+    prompt = build_packaging_prompt(trip_request, airbnb_result, action_plan, content_result)
     return await _run_agno_agent(PACKAGING_AGENT, prompt, correlation_id)
 
 
