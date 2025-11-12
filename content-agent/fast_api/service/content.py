@@ -62,6 +62,8 @@ _DEFAULT_NAVER_CMD = (
     "npx -y @smithery/cli@latest run @isnow890/naver-search-mcp --profile grubby-reptile-"
     "vshQfV --key 08bc9ee7-fa50-4835-b4ce-5aa628a519a7"
 )
+_DEFAULT_GOOGLE_HTTP_URL = "https://server.smithery.ai/@smithery-ai/google-maps/mcp"
+_DEFAULT_NAVER_HTTP_URL = "https://server.smithery.ai/@isnow890/naver-search-mcp/mcp"
 
 
 @dataclass(frozen=True)
@@ -102,13 +104,26 @@ class AgentSettings:
         log_raw_payload = os.getenv("CONTENT_AGENT_LOG_RAW", "").lower() in {"1", "true", "yes", "on"}
         log_prompt = os.getenv("CONTENT_AGENT_LOG_PROMPT", "").lower() in {"1", "true", "yes", "on"}
 
+        google_http = (os.getenv("GOOGLE_MAPS_MCP_HTTP_URL", _DEFAULT_GOOGLE_HTTP_URL) or "").strip()
+        naver_http = (os.getenv("NAVER_SEARCH_MCP_HTTP_URL", _DEFAULT_NAVER_HTTP_URL) or "").strip()
         google_cmd = os.getenv("GOOGLE_MAPS_MCP_COMMAND", _DEFAULT_GOOGLE_CMD)
         naver_cmd = os.getenv("NAVER_SEARCH_MCP_COMMAND", _DEFAULT_NAVER_CMD)
-        commands = tuple(cmd for cmd in (google_cmd, naver_cmd) if cmd)
+
+        commands: List[str] = []
+        if google_http:
+            commands.append(google_http)
+        elif google_cmd:
+            commands.append(google_cmd)
+
+        if naver_http:
+            commands.append(naver_http)
+        elif naver_cmd:
+            commands.append(naver_cmd)
 
         if not commands:
             raise RuntimeError(
-                "MCP 명령이 정의되지 않았습니다. GOOGLE_MAPS_MCP_COMMAND / NAVER_SEARCH_MCP_COMMAND를 확인하세요."
+                "MCP 접속 정보가 정의되지 않았습니다. GOOGLE_MAPS_MCP_HTTP_URL"
+                " / NAVER_SEARCH_MCP_HTTP_URL 또는 해당 COMMAND 값을 확인하세요."
             )
 
         return cls(
@@ -140,20 +155,30 @@ def build_prompt(request: ContentSearchRequest) -> str:
     context_json = json.dumps(build_request_context(request), ensure_ascii=False, indent=2)
     return dedent(
         f"""
-        당신은 한국 여행 콘텐츠 큐레이터입니다. 아래 요청 정보를 바탕으로 친구들과 즐길 수 있는 맛집/경험을 추천하세요.
+        당신은 한국 여행 콘텐츠 큐레이터이자 MCP 도구 오퍼레이터입니다. 아래 요청 정보를 바탕으로 친구들과 즐길 수 있는 맛집/경험을 추천하되, 반드시 아래 절차를 따라 도구를 호출하세요.
 
         요청 정보:
         {context_json}
 
         사용 가능한 MCP 도구:
-        - Google Maps (`google-maps`): 장소의 공식 정보, 좌표, 운영 시간, 평점, place_id 등을 확인합니다.
-        - Naver Search (`naver-search-mcp`): 한국어 리뷰와 블로그 후기를 조사해 현지 분위기와 인기 메뉴, 방문 팁을 수집합니다.
+        - Google Maps (`google-maps`): maps_search_places, maps_place_details 등을 활용해 장소 후보와 상세 정보를 수집합니다.
+        - Naver Search (`naver-search-mcp`): search_local과 search_blog 등으로 한국어 리뷰·영업 정보·지도 URL을 확보합니다.
 
         작업 지침:
-        1. Google Maps를 활용해 방문 가치가 높은 후보 장소를 선별합니다.
-        2. 선별한 각 장소에 대해 Naver Search로 한국어 리뷰/블로그 후기를 찾아 현지 인사이트를 정리합니다.
-        3. 두 도구에서 확인한 사실을 결합하여 추천 근거를 작성하고, Google Maps place_id를 이용해 전체 URL을 생성합니다.
-        4. 최소 6개 이상의 서로 다른 장소를 추천하고, 중복/체인점만으로 채우지 마세요.
+        1. Google Maps MCP 사용
+           - 항상 `maps_search_places`부터 호출합니다. query는 `여행지 + 핵심 카테고리` 조합(예: “이태원 햄버거”, “이태원 루프탑 바”, “이태원 클럽”)으로 최소 3개 이상 구성하고, categories는 요청의 interests/notes에서 우선 추출하세요.
+           - 각 query는 최대 2회까지만 radius/location을 변경해 재시도하고, 전체 재시도 횟수는 3회를 넘기지 마세요.
+           - 유효한 place_id를 얻었으면 `maps_place_details`를 호출해 rating, price_level, formatted_address, formatted_phone_number, website, opening_hours 등을 확보합니다.
+           - place_id나 상세 정보가 없는 후보는 결과에서 제외하세요.
+        2. Naver Search MCP 사용
+           - Google Maps에서 확정된 후보마다 `search_local`을 호출해 네이버 지도 URL, 전화번호, 리뷰 요약을 확보합니다. 필요하면 `search_blog`로 사용자 후기 1~2건을 보강하고, 최신성 판단이 필요하면 `get_current_korean_time`으로 날짜를 확인하세요.
+           - 네이버에서 지도 링크를 얻지 못한 경우에만 Google Maps place_id 기반 URL(`https://www.google.com/maps/place/?q=place_id:<PLACE_ID>`)을 fallback으로 사용합니다.
+        3. 데이터 결합
+           - 각 장소는 반드시 Google Maps place_id와 둘 이상의 출처 정보(google_maps / naver_search)를 포함해야 합니다.
+           - rating/price_range/average_spend 등은 도구 응답에서 직접 가져오고, 추정이 필요한 경우에는 naver/blog 리뷰에 근거한 설명을 `tips` 또는 `highlights`에 명시하세요.
+           - 허구의 장소나 임의 생성 데이터는 절대 포함하지 않고, 도구 응답에 근거해 서술합니다.
+        4. 결과 제한
+           - 최대 6~8개의 고유 장소만 최종 추천합니다. 중복 체인점으로 채우지 말고, 요청 테마(햄버거·루프탑 바·클럽 등)를 골고루 다루세요.
         5. JSON 형식만 출력하며 아래 스키마를 정확히 따르세요:
         {{
           "summary": "전체 추천 요약",
@@ -176,7 +201,7 @@ def build_prompt(request: ContentSearchRequest) -> str:
               "rating": 4.5,
               "review_count": 128,
               "url": "https://공식-사이트-혹은-상세-링크",
-              "map_url": "https://www.google.com/maps/search/?api=1&query_place_id=PLACE_ID",
+              "map_url": "https://map.naver.com/p/search/장소명",
               "tips": "방문 시 참고할 팁",
               "source": "google_maps" 혹은 "combined"
             }}
@@ -185,9 +210,11 @@ def build_prompt(request: ContentSearchRequest) -> str:
 
         요구 사항:
         - research 배열에는 Google Maps와 Naver Search 각각에서 얻은 인사이트가 최소 1개 이상 포함되어야 합니다.
-        - recommendations 항목의 source는 정보를 주도한 도구를 나타내며, 두 도구의 정보를 결합했을 경우 "combined"로 표시합니다.
-        - url에는 공식 사이트 또는 상세 리뷰 페이지를, map_url에는 Google Maps place_id 기반 링크를 제공하세요.
+        - recommendations 항목의 source는 정보를 주도한 도구를 나타내며, 두 도구의 데이터를 합쳤다면 "combined"로 표기하세요.
+        - url에는 공식 사이트 또는 상세 리뷰 페이지를, map_url에는 반드시 `https://map.naver.com/p/search/장소명` 패턴을 사용하세요. 네이버 지도를 찾지 못한 경우에만 Google Maps place_id URL을 사용하십시오.
+        - 전체 도구 호출은 총 10회 내외로 제한하되, 최소 6개의 신뢰할 수 있는 추천을 만드는 데 필요한 호출은 반드시 수행하세요.
         - 출력은 UTF-8 한국어를 사용하되, URL을 제외한 나머지는 자연스러운 문장으로 작성하세요.
+        - 어떤 단계에서도 허구의 데이터를 만들어내지 말고, 도구 응답이 부족하면 해당 필드를 생략하거나 "정보 부족"으로 표시하세요.
         """
     ).strip()
 

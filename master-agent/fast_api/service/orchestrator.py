@@ -178,13 +178,13 @@ def _ensure_content_result(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
                 else:
                     map_url = map_url or original_url
 
-            if not map_url and place_id:
-                map_url = f"https://www.google.com/maps/place/?q=place_id:{place_id}"
-            if not map_url:
-                name = _clean_str(entry.get("name"))
-                if name:
-                    query = f"{name} {destination}" if destination else name
-                    map_url = f"https://www.google.com/maps/search/?api=1&query={quote_plus(query)}"
+            name = _clean_str(entry.get("name"))
+            if name:
+                encoded_name = quote_plus(name)
+                map_url = f"https://map.naver.com/p/search/{encoded_name}"
+            elif not map_url:
+                query = quote_plus(destination or "여행지")
+                map_url = f"https://map.naver.com/p/search/{query}"
 
             entry["url"] = detail_url or map_url
             entry["map_url"] = map_url
