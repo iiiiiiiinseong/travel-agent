@@ -72,8 +72,8 @@ async def run_airbnb_mcp(request):
         await mcp_tools.connect()
 
         airbnb_agent = Agent(
-            name="Airbnb MCP Test Agent",
-            role="Fetch Airbnb listings only",
+            name="Airbnb MCP Agent",
+            role="Get accommodations that fit your needs",
             model=OpenAIChat(
                 id=LLM_MODEL,
                 api_key=LLM_API_KEY,
@@ -98,10 +98,10 @@ async def run_airbnb_mcp(request):
                 "Use all available tools to thoroughly research properties and gather up-to-date information.",
                 "Find suitable accommodation options within the budget using Airbnb MCP with real prices and availability",
                 "Be sure to include your Airbnb direct link for easy booking.",
-                "Use Google Maps MCP extensively to find properties that meet your needs.",
-                "Calculate accurate estimated costs for every aspect of your property and ensure our recommendations fit your budget.",
+                "Use Google Maps MCP extensively to find accommodations that meet your needs.",
+                "Calculate accurate estimated costs for every aspect of your accommodation and ensure our recommendations fit your budget.",
                 "Use all available tools proactively without asking for permission",
-                "Run a complete and detailed property search with one response, no additional questions required."
+                "Run a complete and detailed accommodation search with one response, no additional questions required."
             ],
             output_schema=AirbnbEntity,
             use_json_mode=True,
@@ -117,7 +117,6 @@ async def run_airbnb_mcp(request):
         place_Id: {place_id}
         
 Please search for accommodations using the information provided above.
-Please search all information in English.
 Accommodations in an location will be searched for up to 3 properties that best match your request.
 Include a link to the reservation details page.
 Be sure to only look for accommodations in that area.
@@ -129,10 +128,21 @@ Each listing must exactly match this schema:
   "price": "...",
   "duration": "...",
   "location": "...",
-  "url": "..."
+  "url": "...",
+  "description": "...",
+  "amenities": "...",
+  "houserule": "...",
+  "avgrating": "..."
 }}
-"""
 
+location field, enter location information including coordinates and neighborhood details.
+
+Please fill in the following fields using the Details tool.
+In the description field, write detailed information about your accommodation.
+In the avgrating field, enter the rating items provided in the detailed tool.
+fill in all information in the Amenities field without omitting any information.
+"""
+  
         response = await airbnb_agent.arun(prompt)
         result = flatten_airbnb_result(response.content)
         return result

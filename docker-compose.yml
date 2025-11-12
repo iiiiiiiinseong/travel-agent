@@ -1,47 +1,62 @@
 services:
-  airbnb-agent:
+  airbnb-agent-ys:
     build:
       context: ./airbnb-agent
       dockerfile: dockerfile
     image: airbnb-agent
-    container_name: airbnb-agent
+    container_name: airbnb-agent-ys
     volumes:
       - ./airbnb-agent:/app
     env_file:
       - .env
     ports:
-      - "6000:6000"
-    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6000", "--reload"]
+      - "6005:6005"
+    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6005", "--reload"]
     tty: true
 
-  master-agent:
+  master-agent-ys:
     build:
       context: ./master-agent
       dockerfile: dockerfile
     image: master-agent
-    container_name: master-agent
+    container_name: master-agent-ys
     volumes:
       - ./master-agent:/app
     env_file:
       - .env
     ports:
-      - "6001:6001"
-    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6001", "--reload"]
+      - "6006:6006"
+    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6006", "--reload"]
     tty: true
 
-  streamlit-ui:
+  streamlit-ui-ys:
     build:
       context: .
       dockerfile: streamlit-ui
     image: streamlit-ui
-    container_name: streamlit-ui
+    container_name: streamlit-ui-ys
     environment:
-      - MASTER_API_URL=http://master-agent:6001
+      - MASTER_API_URL=http://master-agent-ys:6006
     ports:
-      - "6002:6002"
+      - "6007:6007"
     volumes:
       - ./streamlit_app.py:/app/streamlit_app.py:ro
     depends_on:
-      - master-agent
-    command: ["streamlit", "run", "streamlit_app.py", "--server.port", "6002"]
+      - master-agent-ys
+    command: ["streamlit", "run", "streamlit_app.py", "--server.port", "6007"]
     tty: true
+
+  # flight-agent-ys:
+  #   build:
+  #     context: ./flight-agent
+  #     dockerfile: dockerfile
+  #   image: flight-agent
+  #   container_name: flight-agent-ys
+  #   volumes:
+  #     - ./flight-agent:/app
+  #   env_file:
+  #     - .env
+  #   ports:
+  #     - "6008:6008"
+  #   command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6008", "--reload"]
+  #   tty: true

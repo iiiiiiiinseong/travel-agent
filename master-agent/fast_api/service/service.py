@@ -28,7 +28,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("master_agent.service")
 
 AIRBNB_AGENT_URL = os.getenv(
-    "AIRBNB_AGENT_URL", "http://airbnb-agent:6000/airbnb_search"
+    "AIRBNB_AGENT_URL", "http://airbnb-agent-ys:6005/airbnb_search"
 )
 AIRBNB_AGENT_TIMEOUT = float(os.getenv("AIRBNB_AGENT_TIMEOUT", "30.0"))
 
