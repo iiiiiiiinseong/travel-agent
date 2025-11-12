@@ -11,7 +11,10 @@ class AirbnbListing(BaseModel):
     duration: str
     location: str
     url: str
-
+    descrition: str
+    amenities: str
+    houseRules: str
+    avgRating: str
 
 class AirbnbResult(BaseModel):
     result: List[AirbnbListing]
