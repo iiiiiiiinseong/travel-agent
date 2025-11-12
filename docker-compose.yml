@@ -1,62 +1,65 @@
 services:
-  airbnb-agent-ys:
+  airbnb-agent:
     build:
       context: ./airbnb-agent
       dockerfile: dockerfile
     image: airbnb-agent
-    container_name: airbnb-agent-ys
+    container_name: airbnb-agent
     volumes:
       - ./airbnb-agent:/app
     env_file:
       - .env
     ports:
-      - "6005:6005"
-    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6005", "--reload"]
+      - "6000:6000"
+    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6000", "--reload"]
     tty: true
 
-  master-agent-ys:
+  master-agent:
     build:
       context: ./master-agent
       dockerfile: dockerfile
     image: master-agent
-    container_name: master-agent-ys
+    container_name: master-agent
     volumes:
       - ./master-agent:/app
     env_file:
       - .env
+    depends_on:
+      - content-agent
     ports:
-      - "6006:6006"
-    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6006", "--reload"]
+      - "6001:6001"
+    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6001", "--reload"]
     tty: true
 
-  streamlit-ui-ys:
+  content-agent:
+    build:
+      context: ./content-agent
+      dockerfile: dockerfile
+    image: content-agent
+    container_name: content-agent
+    volumes:
+      - ./content-agent:/app
+    env_file:
+      - .env
+    ports:
+      - "6003:6002"
+    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6002", "--reload"]
+    tty: true
+
+  streamlit-ui:
     build:
       context: .
-      dockerfile: streamlit-ui
+      dockerfile: streamlit-ui/Dockerfile
     image: streamlit-ui
-    container_name: streamlit-ui-ys
+    container_name: streamlit-ui
     environment:
-      - MASTER_API_URL=http://master-agent-ys:6006
+      - MASTER_API_URL=http://master-agent:6001
     ports:
-      - "6007:6007"
+      - "6002:6002"
     volumes:
       - ./streamlit_app.py:/app/streamlit_app.py:ro
     depends_on:
-      - master-agent-ys
-    command: ["streamlit", "run", "streamlit_app.py", "--server.port", "6007"]
+      - master-agent
+      - content-agent
+    command: ["streamlit", "run", "streamlit_app.py", "--server.port", "6002"]
     tty: true
-
-  # flight-agent-ys:
-  #   build:
-  #     context: ./flight-agent
-  #     dockerfile: dockerfile
-  #   image: flight-agent
-  #   container_name: flight-agent-ys
-  #   volumes:
-  #     - ./flight-agent:/app
-  #   env_file:
-  #     - .env
-  #   ports:
-  #     - "6008:6008"
-  #   command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6008", "--reload"]
-  #   tty: true

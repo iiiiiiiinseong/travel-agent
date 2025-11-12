@@ -8,7 +8,7 @@
   ```json
   {
     "inputs": {
-      "location": "...",
+      "destination": "...",
       "placeId": "... or null",
       "checkin": "...",
       "checkout": "...",
@@ -203,7 +203,7 @@ AIRBNB_LLM_API_KEY=
 ### 6-1) `/plan` 입력 규격 (Airbnb 연동 중심 PoC)
 | 필드 | 타입 | 필수 | 설명 |
 |------|------|------|------|
-| `location` | string | ✅ | 검색할 위치 (`"서울, 대한민국"`) |
+| `destination` | string | ✅ | 검색할 위치 (`"서울, 대한민국"`) |
 | `place_id` | string | ❌ | Google Place ID (제공 시 location보다 우선) |
 | `checkin` / `checkout` | YYYY-MM-DD | ❌ | 체크인 · 체크아웃 날짜 |
 | `adults` | int | ✅ | 성인 수 (기본 1) |

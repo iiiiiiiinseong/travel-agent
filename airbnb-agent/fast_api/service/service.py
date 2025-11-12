@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 LLM_MODEL = os.getenv("LLM_MODEL", "gpt-4o-mini")
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.2"))
 LLM_API_KEY = os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY")
-GOOGLE_MAPS_KEY = os.getenv("GOOGLE_MAPS_KEY")
+GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY")
 
 from pydantic import BaseModel, Field
 
@@ -25,30 +25,27 @@ class AirbnbEntity(BaseModel):
     duration: str = Field(..., description="Length of stay, typically in nights (e.g., 3 nights, 4 days).")
     location: str = Field(..., description="Description of the location, including nearby landmarks (e.g., 5-minute walk from Hongdae Station).")
     url: str = Field(..., description="Direct booking page URL of the Airbnb listing.")
+    description: str = Field("", description="Detailed information about the accommodation.")
+    amenities: str = Field("", description="List of amenities available at the accommodation.")
+    houserule: str = Field("", description="House rules of the accommodation.")
+    avgrating: str = Field("", description="Average rating and number of reviews.")
 
 def flatten_airbnb_result(data):
     data = json.loads(data)
     logging.info(data)
 
     flattened = []
-
-    for key, value in data.items():
+    for value in data.values():
         if isinstance(value, list):
             for item in value:
                 if isinstance(item, dict):
-                    flattened.append({
-                        "name": item.get("name", ""),
-                        "price": item.get("price", ""),
-                        "duration": item.get("duration", ""),
-                        "location": item.get("location", ""),
-                        "url": item.get("url", "")
-                    })
-
+                    # key-value를 그대로 복사
+                    flattened.append({k: v for k, v in item.items() if v != ""})
     return flattened
 
 async def run_airbnb_mcp(request):
 
-    url = f"https://maps.googleapis.com/maps/api/place/findplacefromtext/json?input={request.destination}&inputtype=textquery&fields=place_id&key={GOOGLE_MAPS_KEY}"
+    url = f"https://maps.googleapis.com/maps/api/place/findplacefromtext/json?input={request.destination}&inputtype=textquery&fields=place_id&key={GOOGLE_MAPS_API_KEY}"
     response = requests.get(url)
     data = response.json()
     place_id = data['candidates'][0]['place_id'] if data['candidates'] else None
@@ -62,7 +59,7 @@ async def run_airbnb_mcp(request):
                 "npx -y @openbnb/mcp-server-airbnb --ignore-robots-txt",
             ],
             env={
-                "GOOGLE_MAPS_API_KEY": GOOGLE_MAPS_KEY,
+                "GOOGLE_MAPS_API_KEY": GOOGLE_MAPS_API_KEY,
             },
             timeout_seconds=60,
         )
