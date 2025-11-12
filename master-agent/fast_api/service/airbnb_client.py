@@ -86,11 +86,8 @@ def call_airbnb(
         return None
 
     try:
-        logging.info(raw)
         normalized = _normalize_airbnb_response(raw)
-        logging.info(f"\n\n\n\n\n\n\n\n\n\n\n\n{normalized}")
         parsed = AirbnbResult(**normalized)
-        logging.info(f"\n\n\n\n\n\n\n\n\n\n\n\n{parsed}")
         logger.info("에어비앤비 에이전트 응답 수신 (cid=%s, listings=%d)", correlation_id, len(parsed.result))
         return parsed
     except ValidationError as exc:

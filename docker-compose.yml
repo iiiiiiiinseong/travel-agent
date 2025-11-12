@@ -1,12 +1,9 @@
 services:
-  airbnb-agent:
-    build:
-      context: ./airbnb-agent
-      dockerfile: dockerfile
-    image: airbnb-agent
-    container_name: airbnb-agent
+  master-agent-is:
+    image: master-agent
+    container_name: master-agent-is
     volumes:
-      - ./airbnb-agent:/app
+      - ./master-agent:/app
     env_file:
       - .env
     ports:
@@ -14,52 +11,38 @@ services:
     command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6000", "--reload"]
     tty: true
 
-  master-agent:
-    build:
-      context: ./master-agent
-      dockerfile: dockerfile
-    image: master-agent
-    container_name: master-agent
+  airbnb-agent-is:
+    image: airbnb-agent
+    container_name: airbnb-agent-is
     volumes:
-      - ./master-agent:/app
+      - ./airbnb-agent:/app
     env_file:
       - .env
-    depends_on:
-      - content-agent
     ports:
       - "6001:6001"
     command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6001", "--reload"]
     tty: true
 
-  content-agent:
-    build:
-      context: ./content-agent
-      dockerfile: dockerfile
+  content-agent-is:
     image: content-agent
-    container_name: content-agent
+    container_name: content-agent-is
     volumes:
       - ./content-agent:/app
     env_file:
       - .env
     ports:
-      - "6003:6002"
+    - "6002:6002"
     command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6002", "--reload"]
     tty: true
 
-  streamlit-ui:
-    build:
-      context: .
-      dockerfile: streamlit-ui/Dockerfile
+  streamlit-ui-is:
     image: streamlit-ui
-    container_name: streamlit-ui
+    container_name: streamlit-ui-is
     environment:
-      - MASTER_API_URL=http://master-agent:6001
+      - MASTER_API_URL=http://master-agent-is:6000
     ports:
-      - "6002:6002"
+      - "6003:6003"
     volumes:
       - ./streamlit_app.py:/app/streamlit_app.py:ro
-    depends_on:
-      - master-agent
-      - content-agent
-    command: ["streamlit", "run", "streamlit_app.py", "--server.port", "6002"]
+    command: ["streamlit", "run", "streamlit_app.py", "--server.port", "6003"]
     tty: true
