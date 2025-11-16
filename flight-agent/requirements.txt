@@ -1,0 +1,9 @@
+agno[mcp]
+fastapi
+jsons
+
+openai
+pycountry
+
+serpapi
+google-search-results

@@ -35,14 +35,26 @@ services:
     command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6002", "--reload"]
     tty: true
 
+  flight-agent-is:
+    image: flight-agent
+    container_name: flight-agent-is
+    volumes:
+      - ./flight-agent:/app
+    env_file:
+      - .env
+    ports:
+      - "6003:6003"
+    command: ["uvicorn", "fast_api.main:app", "--host", "0.0.0.0", "--port", "6003", "--reload"]
+    tty: true
+
   streamlit-ui-is:
     image: streamlit-ui
     container_name: streamlit-ui-is
     environment:
       - MASTER_API_URL=http://master-agent-is:6000
     ports:
-      - "6003:6003"
+      - "6004:6004"
     volumes:
       - ./streamlit_app.py:/app/streamlit_app.py:ro
-    command: ["streamlit", "run", "streamlit_app.py", "--server.port", "6003"]
+    command: ["streamlit", "run", "streamlit_app.py", "--server.port", "6004"]
     tty: true
